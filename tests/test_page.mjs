@@ -237,6 +237,7 @@ s = mount();
 advance(14900);
 check('no fall back at 14.9 s', live() !== null);
 advance(200);
+await flush(); await flush();   // 4.2.0 (B83): the cause is read first
 check('falls back once 15 s pass with no video', live() === null && calls.poll.length === 1);
 check('reason names the timeout', (calls.toast[0] || [''])[0].includes('no video within 15 s'));
 check('B40 the message names the camera settings to change',
@@ -262,6 +263,7 @@ advance(15100);
 check('hidden tab: watchdog re-arms instead of failing', live() !== null);
 document.hidden = false;
 advance(15100);
+await flush(); await flush();   // 4.2.0 (B83): the cause is read first
 check('visible again: watchdog then fails normally', live() === null);
 
 // 3.7.3 (B41): the size without a frame is not a first frame
@@ -285,21 +287,25 @@ check('B45 ... the add-on log is told', calls.fetch.some(u => /\/api\/live_fail$
 rtc.el.ondisconnect = () => {}; rtc.el.remove = () => {};
 ev('open', ['webrtc']);
 advance(15100);
+await flush(); await flush();   // 4.2.0 (B83): the cause is read first
 check('B45 ... no picture over WebRTC either: the classic view', live() === null && calls.poll.length === 1);
 s = mount();
 ev('open', ['mse', 'webrtc']);
 ev('mode', 'WebRTC');
 advance(15100);
+await flush(); await flush();   // 4.2.0 (B83): the cause is read first
 check('B45 a WebRTC session with no picture goes straight to the classic view',
       live() === null && calls.poll.length === 1);
 s = mount();
 ev('open', ['mse', 'webrtc']);
 advance(15100);
+await flush(); await flush();   // 4.2.0 (B83): the cause is read first
 check('B46 no stream reached MSE (the camera failed): straight to the classic view, no WebRTC try',
       live() === null && calls.poll.length === 1);
 s = mount();
 ev('open', ['mse']);
 advance(15100);
+await flush(); await flush();   // 4.2.0 (B83): the cause is read first
 check('B45 a browser without WebRTC goes straight to the classic view',
       live() === null && calls.poll.length === 1);
 
@@ -433,6 +439,7 @@ console.log('\n[S] live cards');
   const snaps = [], focused = [], created = [];
   globalThis.CSS = {escape: s => s};
   globalThis.startSnap = id => snaps.push(id);
+  globalThis.stopSnap = () => {};          // 4.2.0 (B89): _liveModeRestart calls it
   globalThis.openFocus = id => focused.push(id);
   const cards = {};
   function drawCard(id) {   // what renderGrid does: a fresh img, placeholder and wrap
@@ -523,6 +530,7 @@ console.log('\n[S] live cards');
   check('off screen (not connected): no give-up at 31 s', cst('slow') === ss);
   ss.el.ws = {};   // now on screen and connected
   advance(31000);
+  await flush(); await flush();   // 4.2.0 (B83): the cause is read first
   check('connected, no video in 30 s: snapshots', !cst('slow') && snaps.includes('slow'));
   check('... retried after 5 minutes, not remembered for good',
         g("_cardLiveOff['slow'].retryAt") > 0 && g("cardLiveAttach('slow')") === false);
@@ -538,7 +546,7 @@ console.log('\n[S] live cards');
   so.el.wsState = WebSocket.CONNECTING;   // VideoRTC between a close and its reconnect
   advance(14000);
   check('B35 a player waiting to reconnect: still trying at 14 s', cst('oak') === so);
-  advance(2000);
+  advance(2000); await flush(); await flush();
   check('B35 ... still pictures once 15 s of trying pass', !cst('oak') && snaps.includes('oak'));
   check('B35 ... and the add-on log is told', fetched.some(u => /\/api\/live_fail$/.test(u)));
   cardInfo = {ok: true, stream: 'anycam_off_c0'};
@@ -554,6 +562,18 @@ console.log('\n[S] live cards');
   delete cards.lorex;
   g('cardLivePrune()');
   check('card removed: its player is dropped', !cst('lorex') && p._removed);
+
+  // 4.2.0 (B89): a live mode change restarts the players without the failure path
+  cardInfo = {ok: true, stream: 'anycam_mode_c0'};
+  drawCard('mode');
+  g("cardLiveAttach('mode')"); await flush(); await flush();
+  const sm = cst('mode');
+  fetched.length = 0; snaps.length = 0;
+  g('_liveModeRestart()'); await flush(); await flush();
+  check('B89 a live mode change: a new player, no failure report, no still pictures',
+        cst('mode') && cst('mode') !== sm && sm.el._removed && !snaps.includes('mode')
+        && !fetched.some(u => /\/api\/live_fail$/.test(u)),
+        JSON.stringify({same: cst('mode') === sm, removed: sm.el._removed, snaps, fetched}));
 
   // 3.1.0 (C19): an MJPEG camera's card plays its MJPEG stream
   {
@@ -1266,6 +1286,27 @@ console.log('\n[3.9.0] cards stay paused behind Enhanced View (B81), playback nu
         && page.includes("(_recording[cam.id] ? ' card-rec' : '')"));
   check('C32 ... the cog warning follows the server', page.includes("dg.style.display = d.detector === 'snapshots' ? '' : 'none';"));
 }
+
+// 4.2.0 (B83): the no-video advice names the cause
+{
+  globalThis.__nv1 = {pc: {getStats: async () => new Map([['r', {type: 'inbound-rtp', kind: 'video', packetsReceived: 70, packetsLost: 30}]])}};
+  globalThis.__nv2 = {pc: {getStats: async () => new Map([['r', {type: 'inbound-rtp', kind: 'video', packetsReceived: 100, packetsLost: 1}]])}};
+  globalThis.__nv3 = {video: {buffered: {length: 0}}};
+  globalThis.__nv4 = {video: {buffered: {length: 1}}};
+  const c = await Promise.all([1, 2, 3, 4].map(i => g('_noVideoCause(__nv' + i + ')')));
+  check('B83 the cause: 30% lost; video with little loss; nothing; MSE data',
+        c.join('|') === '30% of packets lost|video arrived, no picture|no video arrived|video arrived, no picture', c.join('|'));
+  check('B83 ... the advice: network, codec, or both',
+        g("_noVideoHelp('no video within 15 s (30% of packets lost)')") === g('NETWORK_HELP')
+        && g("_noVideoHelp('no video within 15 s (video arrived, no picture)')") === g('SMART_CODEC_HELP')
+        && g("_noVideoHelp('no video within 15 s (no video arrived)')") === g('NO_VIDEO_HELP')
+        && g('NO_VIDEO_HELP').includes('network') && g('NO_VIDEO_HELP').includes('Smart Codec'));
+}
+check('B90 a player whose connection closed sends no playback report',
+      page.includes('if (this.pcState === WebSocket.CLOSED && this.wsState === WebSocket.CLOSED) return;'));
+check('B92 the player asks no STUN server; hls.js comes from the add-on, on demand',
+      page.includes('{iceServers: []}') && page.includes("s.src = BASE + '/static/hls.min.js';")
+      && !page.includes('stun:') && !page.includes('jsdelivr'));
 
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);
