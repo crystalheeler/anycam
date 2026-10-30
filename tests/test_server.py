@@ -6962,6 +6962,111 @@ async def test_411():
           and '<option value="auto">Automatic</option>' in html and '<option value="mse">Remote</option>' in html)
 
 
+async def test_420():
+    print("\n[AZ] 4.2.0 no outside servers (B92), the add-on's own addresses (B93), B82, B83")
+    N = sys.modules["anycam_net"]
+    G = sys.modules["anycam_go2rtc"]
+    S = sys.modules["anycam_scan"]
+    sample = json.dumps([
+        {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1"}]},
+        {"ifname": "eth0", "addr_info": [{"family": "inet", "local": "192.168.50.10"},
+                                         {"family": "inet6", "local": "fe80::1"},
+                                         {"family": "inet6", "local": "2a01:4f8::5"}]},
+        {"ifname": "docker0", "addr_info": [{"family": "inet", "local": "172.30.232.1"}]},
+        {"ifname": "hassio", "addr_info": [{"family": "inet", "local": "172.30.32.1"}]},
+        {"ifname": "veth12ab", "addr_info": [{"family": "inet", "local": "172.17.0.2"}]},
+        {"ifname": "ztabc123", "addr_info": [{"family": "inet", "local": "172.20.5.6"},
+                                             {"family": "inet6", "local": "fd00:1::6"}]},
+        {"ifname": "wg0", "addr_info": [{"family": "inet", "local": "100.64.1.2"}]},
+        {"ifname": "wan", "addr_info": [{"family": "inet", "local": "1.2.3.4"}]},
+        {"ifname": "odd", "addr_info": [{"family": "inet", "local": "172.30.33.9"}]},
+    ])
+    pairs = N.parse_ip_addr_json(sample)
+    got = N.private_addresses(pairs)
+    check("AZ1 B93 the add-on offers its private addresses, 172.16/12 ones too (a VPN), and CGNAT",
+          got == ["192.168.50.10", "172.20.5.6", "fd00:1::6", "100.64.1.2"], str(got))
+    check("AZ1 ... never loopback, link-local, public, Docker or Home Assistant's internal networks",
+          not {"127.0.0.1", "fe80::1", "2a01:4f8::5", "1.2.3.4", "172.30.232.1", "172.30.32.1",
+               "172.17.0.2", "172.30.33.9"} & set(got))
+    check("AZ1 ... bad or empty ip output gives no addresses",
+          N.parse_ip_addr_json("not json") == [] and N.parse_ip_addr_json("") == [])
+    real_ia = N.interface_addresses
+    N.interface_addresses = lambda max_age=0: pairs
+    try:
+        own = N.own_private_addresses()
+        first = N.first_private_ipv4()
+    finally:
+        N.interface_addresses = real_ia
+    check("AZ1 ... IPv4 first", own == ["192.168.50.10", "172.20.5.6", "100.64.1.2", "fd00:1::6"]
+          and first == "192.168.50.10", f"{own} {first}")
+
+    conf = json.loads(cd._go2rtc_config(["192.168.50.10", "172.20.5.6"]))
+    check("AZ2 B92 go2rtc asks no STUN server; B93 it offers only the add-on's addresses",
+          conf["webrtc"]["ice_servers"] == [] and conf["webrtc"]["filters"] == {"ips": ["192.168.50.10", "172.20.5.6"]}
+          and conf["webrtc"]["listen"] == ":28555", str(conf["webrtc"]))
+    conf = json.loads(cd._go2rtc_config())
+    check("AZ2 ... with no address found: no STUN server, go2rtc picks the addresses",
+          conf["webrtc"] == {"listen": ":28555", "ice_servers": []}, str(conf["webrtc"]))
+
+    real_own, real_first = S._own_ipv4, N.first_private_ipv4
+    S._own_ipv4, N.first_private_ipv4 = (lambda: None), (lambda: "192.168.50.10")
+    try:
+        ip = S.get_local_ip()
+    finally:
+        S._own_ipv4, N.first_private_ipv4 = real_own, real_first
+    check("AZ3 B92 no default route: the local address comes from the interfaces", ip == "192.168.50.10", str(ip))
+    src = (REPO / "anycam_scan.py").read_text(encoding="utf-8")
+    check("AZ3 ... no public DNS address in the scan", "8.8.8.8" not in src)
+
+    html = cd.build_html()
+    check("AZ4 B92 the page loads nothing from the internet", "jsdelivr" not in html and "https://" not in html.split("<style>")[0])
+    from aiohttp.test_utils import make_mocked_request
+    real_files = dict(cd.STATIC_FILES)
+    cd.STATIC_FILES["hls.min.js"] = REPO / "www" / "hls.min.js"
+    try:
+        r1 = await cd.handle_static(make_mocked_request("GET", "/static/hls.min.js", match_info={"name": "hls.min.js"}))
+        r2 = await cd.handle_static(make_mocked_request("GET", "/static/x.js", match_info={"name": "x.js"}))
+    finally:
+        cd.STATIC_FILES.clear(); cd.STATIC_FILES.update(real_files); cd._STATIC_BYTES.clear()
+    check("AZ4 ... hls.js comes from the add-on, as JavaScript; other names are refused",
+          r1.status == 200 and r1.content_type == "text/javascript" and len(r1.body) > 400000 and r2.status == 404,
+          f"{r1.status} {r1.content_type} {r2.status}")
+
+    class _P:
+        returncode = None
+    seq = iter([["a"], ["a", "b"], ["a", "b"], ["a", "b"]])
+    stopped = []
+    real = (G.GO2RTC_ADDR_CHECK_S, N.own_private_addresses, G._go2rtc_terminate)
+    async def _term(proc):
+        stopped.append(1); proc.returncode = 0
+    G.GO2RTC_ADDR_CHECK_S = 0.001
+    N.own_private_addresses = lambda max_age=0: next(seq, ["a", "b"])
+    G._go2rtc_terminate = _term
+    try:
+        await asyncio.wait_for(G._go2rtc_addr_watch(_P(), ["a"]), 2)
+        blip = iter([["a", "c"], ["a"], [], ["a", "d"]])
+        N.own_private_addresses = lambda max_age=0: next(blip, ["a"])
+        p2 = _P()
+        t = asyncio.create_task(G._go2rtc_addr_watch(p2, ["a"]))
+        await asyncio.sleep(0.2)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    finally:
+        G.GO2RTC_ADDR_CHECK_S, N.own_private_addresses, G._go2rtc_terminate = real
+    check("AZ5 B93 a new address seen at two checks in a row restarts go2rtc once", stopped == [1], str(stopped))
+
+    line = cd._live_fail_line("cam1", "card", "no video within 15 s (video arrived, no picture)")
+    check("AZ6 B83 video arrived but no picture: the codec advice", "Smart Codec" in line and "network" not in line, line)
+    line = cd._live_fail_line("cam1", "card", "no video within 15 s (27% of packets lost)")
+    check("AZ6 ... heavy loss: the network advice", "network" in line and "Smart Codec" not in line, line)
+    line = cd._live_fail_line("cam1", "card", "no video within 15 s (no video arrived)")
+    check("AZ6 ... nothing arrived: both", "network" in line and "Smart Codec" in line, line)
+
+    src = (REPO / "anycam_snap.py").read_text(encoding="utf-8")
+    check("AZ7 B82 the low-latency probe only for a direct camera read, not go2rtc's copy",
+          'if not _go2rtc_relayed(ffmpeg_url):\n                lowlat_args += ["-probesize", "32", "-analyzeduration", "0"]' in src)
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -7024,6 +7129,7 @@ async def main():
     await test_400()
     await test_410()
     await test_411()
+    await test_420()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 

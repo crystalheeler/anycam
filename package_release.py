@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 TOP = "anycam"      # CLAUDE.md rule 3: fixed, no version
 FILES = ["run.sh", *MODULES, "Dockerfile", "CHANGELOG.md", "config.yaml",
          "verify_release.py", "anycam_modules.py", "translations/en.yaml",
-         "www/video-rtc.js"]
+         "www/video-rtc.js", "www/hls.min.js", "www/hls-js-LICENSE.txt"]
 
 
 def main() -> int:
