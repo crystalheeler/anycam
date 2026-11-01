@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 30 October 2026. Store version: 4.1.2 (C34, C35; released 2026-10-28). Built, not pushed: 4.2.0 (B92, B93, B89, B90, B82, B83, B94). B62: go2rtc's STUN servers sent Test System B's video over the internet, and go2rtc hid the add-on's 172.16/12 addresses; 4.2.0 removes both. rc numbers are single-digit (CrystalHeeler, 2026-10-10).
+**Compiled:** Updated 31 October 2026. Store version: 4.2.0 (B92, B93, B89, B90, B82, B83, B94; released 2026-10-31). B62: go2rtc's STUN servers sent Test System B's video over the internet, and go2rtc hid the add-on's 172.16/12 addresses; 4.2.0 removes both. rc numbers are single-digit (CrystalHeeler, 2026-10-10).
 **Purpose:** the open task list. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,7 +9,7 @@
 
 ## Next up: the 4.2.0 field test
 
-0. **Built (2026-10-30), not pushed:** 4.2.0 - B92 (no outside servers: no STUN, hls.js in the add-on), B93 (go2rtc offers the add-on's private addresses), B89, B90, B82, B83, B94 (release gate). Tag 4.2.0, `_build/anycam-4.2.0.zip`.
+0. **Pushed and published (2026-10-31):** 4.2.0 - B92 (no outside servers: no STUN, hls.js in the add-on), B93 (go2rtc offers the add-on's private addresses), B89, B90, B82, B83, B94 (release gate). GitHub Release 4.2.0 and the add-on store.
 1. **Field test 4.2.0:** live view from the phone on mobile data and at home, on both test systems, with Live set to WebRTC. LIVE-DIAG shows the route used; no `srflx` (public) address should appear.
 2. **Then C36:** remove the Live choice and the automatic switch if WebRTC plays steadily (CrystalHeeler, 30 Oct).
 3. **B62 network side:** Test System A's router changes ports (symmetric NAT), so its VPN link to the phone stays relayed. CrystalHeeler troubleshoots the network after the 4.2.0 test.
@@ -84,13 +84,13 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
-| AnyCam asked outside servers while it ran (B92) | This plan, B92 | 4.2.0 (built 2026-10-30): go2rtc `ice_servers: []`; the page player `iceServers: []`; hls.js 1.5.7 from npm (hash checked) in www/, served at /static/hls.min.js and loaded only for an HLS camera; get_local_ip() from TEST-NET-1, else the interfaces. Gate 3 fails on an outside host, a STUN/TURN server or a public IP in the add-on (proved on the 4.1.2 code). The IEEE OUI download stays (CrystalHeeler, 30 Oct). Tests AZ1-AZ4, page checks. Not field-tested |
-| go2rtc offered only one of the add-on's addresses (B93) | This plan, B93 | 4.2.0 (built 2026-10-30): anycam_net.py reads `ip -j addr`; go2rtc gets the private addresses (`filters: ips`), not loopback, link-local, public, Docker or Home Assistant's internal networks; IPv4 first. A change seen at 2 checks 60 s apart restarts go2rtc. Tests AZ1, AZ2, AZ5. Not field-tested |
-| A live mode change opened the Microseven directly (B89) | This plan, B89 | 4.2.0 (built 2026-10-30): _liveModeRestart uses _cardLiveTeardown: no failure report, no still pictures. Page check B89 |
-| LIVE-PLAY reported a stopped card as MSE 0x0 (B90) | This plan, B90 | 4.2.0 (built 2026-10-30): no playback report when both the WebRTC and the MSE connection are closed. Page check B90 |
-| The classic view could not read go2rtc's copy with Low Latency Probe on (B82) | This plan, B82 | 4.2.0 (built 2026-10-30): -probesize 32 and -analyzeduration 0 only for a direct camera read. Test AZ7. Not field-tested |
-| The no-video message blamed the camera's codec (B83) | This plan, B83 | 4.2.0 (built 2026-10-30): the page reads the cause (packets lost 5% or more, video without a picture, nothing) and gives network, codec or both advice; the add-on log matches. Tests AZ6, page checks B83; the toast seen at 375x812, 812x375, 1366x768 |
-| The release gate skipped go2rtc's security pins (B94) | Found 30 Oct 2026 while building B92 | 4.2.0 (built 2026-10-30): CONTRACTS named _go2rtc_config twice, so from 3.8.2 to 4.1.2 only the ffmpeg pin was checked. Merged; the gate now fails on a name listed twice (proved on the 4.1.2 gate file) |
+| AnyCam asked outside servers while it ran (B92) | This plan, B92 | 4.2.0 (published 2026-10-31): go2rtc `ice_servers: []`; the page player `iceServers: []`; hls.js 1.5.7 from npm (hash checked) in www/, served at /static/hls.min.js and loaded only for an HLS camera; get_local_ip() from TEST-NET-1, else the interfaces. Gate 3 fails on an outside host, a STUN/TURN server or a public IP in the add-on (proved on the 4.1.2 code). The IEEE OUI download stays (CrystalHeeler, 30 Oct). Tests AZ1-AZ4, page checks. Not field-tested |
+| go2rtc offered only one of the add-on's addresses (B93) | This plan, B93 | 4.2.0 (published 2026-10-31): anycam_net.py reads `ip -j addr`; go2rtc gets the private addresses (`filters: ips`), not loopback, link-local, public, Docker or Home Assistant's internal networks; IPv4 first. A change seen at 2 checks 60 s apart restarts go2rtc. Tests AZ1, AZ2, AZ5. Not field-tested |
+| A live mode change opened the Microseven directly (B89) | This plan, B89 | 4.2.0 (published 2026-10-31): _liveModeRestart uses _cardLiveTeardown: no failure report, no still pictures. Page check B89 |
+| LIVE-PLAY reported a stopped card as MSE 0x0 (B90) | This plan, B90 | 4.2.0 (published 2026-10-31): no playback report when both the WebRTC and the MSE connection are closed. Page check B90 |
+| The classic view could not read go2rtc's copy with Low Latency Probe on (B82) | This plan, B82 | 4.2.0 (published 2026-10-31): -probesize 32 and -analyzeduration 0 only for a direct camera read. Test AZ7. Not field-tested |
+| The no-video message blamed the camera's codec (B83) | This plan, B83 | 4.2.0 (published 2026-10-31): the page reads the cause (packets lost 5% or more, video without a picture, nothing) and gives network, codec or both advice; the add-on log matches. Tests AZ6, page checks B83; the toast seen at 375x812, 812x375, 1366x768 |
+| The release gate skipped go2rtc's security pins (B94) | Found 30 Oct 2026 while building B92 | 4.2.0 (published 2026-10-31): CONTRACTS named _go2rtc_config twice, so from 3.8.2 to 4.1.2 only the ffmpeg pin was checked. Merged; the gate now fails on a name listed twice (proved on the 4.1.2 gate file) |
 | The Install section on every release note | CrystalHeeler, 2026-10-28 | Lost from 3.8.0-rc3 to 4.1.2 (notes copied from the changelog alone). Added back to 4.1.0, 4.1.1, 4.1.2. docs/release-install-section.md, docs/tools/release-notes.py; CLAUDE.md rule 11 |
 | The card's border lights up while it records (C34) | This plan, C34 | 4.1.2 (released 2026-10-28): a red pulsing border on the card and around Enhanced View, from the 3 s motion poll; still for reduced motion. Tests AY5, page check. Not field-tested |
 | Remote viewing: MSE with live-edge catch-up (C35) | This plan, C35 | 4.1.2 (released 2026-10-28): Live in Enhanced View's bar, per device: Automatic (MSE for 12 h after 5% lost packets or 3 freezes), WebRTC, Remote; MSE jumps to live past 2 s behind. Seen at 375x812 and 812x375. Tests AY5, page checks. Not field-tested over ZeroTier |
