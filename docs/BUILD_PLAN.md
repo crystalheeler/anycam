@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 31 October 2026. Store version: 4.2.0 (B92, B93, B89, B90, B82, B83, B94; released 2026-10-31). B62 (4.2.0 field test, 31 Oct): no public route any more; Test System A still freezes over its relayed VPN link (a symmetric NAT, no IPv6); go2rtc still drops the add-on's 172.16/12 address (B95). rc numbers are single-digit (CrystalHeeler, 2026-10-10).
+**Compiled:** Updated 2 November 2026. Store version: 4.2.0 (B92, B93, B89, B90, B82, B83, B94; released 2026-10-31). B62 (4.2.0 field test, 31 Oct): no public route any more; Test System A still freezes over its relayed VPN link (a symmetric NAT, no IPv6); go2rtc still drops the add-on's 172.16/12 address (B95). rc numbers are single-digit (CrystalHeeler, 2026-10-10).
 **Purpose:** the open task list. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -15,7 +15,8 @@
 3. **B95 (Ready):** offer the add-on's 172.16/12 address to the phone; go2rtc drops it. Scope and version to confirm.
 4. **Then C36:** remove the Live choice and the automatic switch if WebRTC plays steadily (CrystalHeeler, 30 Oct).
 5. **D8:** the research is done; CrystalHeeler chooses the TVs and the mode.
-6. **Waiting on CrystalHeeler:** zones clear of the street (B88, driveway-right, the patio camera's top edge); B86, F11, B33, C23.
+6. **D9:** the Anona HM1010; the camera's address for a read-only probe of port 1911.
+7. **Waiting on CrystalHeeler:** zones clear of the street (B88, driveway-right, the patio camera's top edge); B86, F11, B33, C23.
 
 ---
 
@@ -68,6 +69,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
+| D9 | You | **Anona HM1010 (Anona Pano): a live picture in AnyCam?** | Requested 2 Nov 2026 in 4.2.0 by CrystalHeeler | Scan All Ports shows one open port, 1911, named "mtp". nmap gives that name from the port number only (an old IANA entry, Starlight Networks); it did not identify a service. A community bridge (anona-ha-bridge, no licence yet) says the camera has no RTSP or ONVIF, and that its video starts only through the Anona cloud (sign-in, then WebRTC peer-to-peer) | • Probe port 1911 read-only (banner, HTTP, RTSP OPTIONS): CrystalHeeler gives the camera's address. • If it is a local video service: add the brand to AnyCam. • If not: the bridge runs as its own add-on and gives RTSP that AnyCam adds as a manual camera; it needs the internet, so AnyCam does not include it (B92 rule) |
 | D8 | Discuss | **Investigate HDMI-CEC (Consumer Electronics Control)** | Requested 26 Oct 2026 in 4.1.0 by CrystalHeeler | CrystalHeeler's aim: motion on chosen cameras interrupts what any TV in the house shows and plays that camera. Research of 26 Oct (docs/CEC-and-TV-Research.md and .pdf, 52 sources): HDMI-CEC only wakes a TV and switches its input; the picture must come from the device on that cable, so it reaches one TV cabled to the Pi, and the HAOS Pi would also have to draw the camera on its HDMI port | • CrystalHeeler, 26 Oct: the TV is on and on the network; no manufacturer apps or APIs. • CEC cannot reach a TV over TCP/IP: it is one wire in the HDMI cable, and TVs expose no open network path to it. • Open route: a small Pi (Zero 2 W) on a spare HDMI port of each TV, running the open CEC tools (cec-ctl, libcec) and a plain player (mpv); AnyCam tells it over the network (MQTT, e.g. cec2mqtt, or HTTP) to play a camera's go2rtc stream and send Active Source, so the TV jumps to it; after N seconds or when motion ends, back to the previous input: the Pi notes the active input from the CEC bus, then broadcasts Active Source with that input's physical address (EF 82 10 00 selects HDMI 1), the method commercial CEC-over-IP boxes use ([Just Add Power](https://justaddpower.happyfox.com/kb/article/68-cec-over-ip-control-omega-ultra-and-maxcolor/)); varies by TV. • Commercial equivalent (manufacturer API, ruled out): Just Add Power HDMI-over-IP decoders forward raw CEC bytes sent over HTTP or Telnet. • AnyCam side: a per-camera "show on TV" setting with targets, duration, cooldown, quiet hours. • Not tried: Home Assistant's HDMI-CEC integration reaching a remote CEC adapter. • Question for CrystalHeeler: how many TVs |
 
 ## E. Code health
