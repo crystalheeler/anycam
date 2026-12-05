@@ -15,6 +15,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import sys
 import textwrap
 import time
@@ -72,6 +73,18 @@ cd._FERNET = Fernet(Fernet.generate_key())   # never touch /data/secret.key
 # 3.0.1: the scan and the add-on's first-start settings write runtime.json;
 # keep it in the scratch folder, never in /data (C:\data on Windows).
 cd.DATA_DIR = SCRATCH
+
+
+async def _disk_ok(path):
+    return True
+
+
+REAL_DISK_ALLOWED = cd.disk_recording_allowed       # C37: tested in test_430 with a fake disk
+cd.disk_recording_allowed = _disk_ok
+# B96 moved the motion explanations (one picture, passing light, ...) to DEBUG;
+# the checks read them, so the tests run with DEBUG on. A check of a level
+# turns it off for itself.
+cd._level_filter.debug_until = float("inf")
 cd.RUNTIME_FILE = SCRATCH / "runtime.json"
 cd.REMOVED_FILE = SCRATCH / "removed_cameras.json"   # 3.7.5-rc2.0
 cd.GATE_DIR = SCRATCH / "gate"     # 3.8.1 (C26): the connection gate's records, fresh per run
@@ -895,9 +908,11 @@ async def test_cards():
 
 # ── K. 2.6.6 tuning line ─────────────────────────────────────────────────────
 async def test_tuning_line():
-    print("\n[K] 2.6.6 tuning line")
+    print("\n[K] 2.6.6 tuning line (DEBUG since B96), the 15-minute line (B96)")
     cd._MOTION.clear()
     ms = cd._motion_state("cam1"); ms["enabled"] = True
+    real_until = cd._level_filter.debug_until
+    cd._level_filter.debug_until = time.time() + 3600      # B96: the minute line is DEBUG
     CAP.lines.clear()
     t0 = 1000.0
     cd._motion_report_peak("cam1", ms, t0)            # starts the minute
@@ -925,6 +940,36 @@ async def test_tuning_line():
     check("K4 a still scene reports at DEBUG, not INFO", level and level[0][0] == "debug", str(level))
     check("K5 the keeper calls the report for armed cameras",
           "_motion_report_peak(camera_id, ms, now_m)" in repo_source())
+
+    # B96: one INFO line per camera every 15 minutes; the minute lines are DEBUG
+    cd._level_filter.debug_until = 0.0
+    cd._MOTION.clear()
+    ms = cd._motion_state("cam1"); ms["enabled"] = True
+    CAP.lines.clear()
+    t0 = 5000.0
+    cd._motion_report_peak("cam1", ms, t0)
+    for minute in range(1, 16):
+        cd._motion_note_peak("cam1", 2.0 if minute != 7 else 6.4, False)
+        cd._motion_note_peak("cam1", 80.0, True)
+        if minute == 3:
+            cd._motion_count(ms, "rec"); cd._motion_count(ms, "passing", 2)
+        cd._motion_report_peak("cam1", ms, t0 + minute * 60 + 1)
+    lines = [l for l in CAP.lines if "Motion [cam1]" in l]
+    summary = [l for l in lines if "last 15 min:" in l]
+    check("K6 B96 with DEBUG off, 15 minutes of motion give one line, not 15",
+          len(lines) == 1 and len(summary) == 1, str(lines[:3]))
+    line = summary[0] if summary else ""
+    check("K6 ... it holds the comparisons, the largest change, the recordings and why the rest did not record",
+          "30 comparisons" in line and "largest change 6.4%" in line and "1 recording(s)" in line
+          and "15 light change(s)" in line and "2 passing light(s)" in line, line)
+    check("K6 ... the next 15 minutes start from zero", ms["q15"].get("n", 0) == 0 and "rec" not in ms["q15"])
+    CAP.lines.clear()
+    for minute in range(16, 31):
+        cd._motion_report_peak("cam1", ms, t0 + minute * 60 + 1)
+    line = next((l for l in CAP.lines if "last 15 min:" in l), "")
+    check("K7 a camera with no comparisons still reports, so a stopped detector shows",
+          "0 comparisons" in line and "no recording" in line, line)
+    cd._level_filter.debug_until = real_until
 
 
 # ── L. 2.6.6 per-camera recording settings ──────────────────────────────────
@@ -6257,14 +6302,17 @@ async def test_390():
             cd.log.debug = real_debug
     check("AU2 B70 one per-check line per movement start, then at most one every 5 s",
           first == 1 and second == 2 and said.count("long") == 1, f"{first} {second} {said.count('long')}")
-    ms = {"peak_since": 0.0, "zone_peaks": {"A": (0.0, 1.2), "B": (0.1, 4.6)}, "peak_n": 0}
-    CAP.lines.clear()
-    cd._motion_report_peak("au", ms, 100.0)
-    still = not any("zones in the last" in l for l in CAP.lines)
     ms = {"peak_since": 0.0, "zone_peaks": {"A": (0.9, 1.2)}, "peak_n": 0}
-    cd._motion_report_peak("au", ms, 100.0)
-    check("AU2 ... the once-a-minute zone line only when a zone saw movement",
-          still and any("zones in the last" in l for l in CAP.lines))
+    said = []
+    real_info = cd.log.info
+    cd.log.info = lambda msg, *a, **k: said.append(msg)
+    try:
+        cd._motion_report_peak("au", ms, 100.0)
+    finally:
+        cd.log.info = real_info
+    check("AU2 ... B96: the once-a-minute zone line is DEBUG; its peak goes to the 15-minute line",
+          not any("zones in the last" in l for l in said) and ms["q15"]["zones"]["A"][0] == 0.9,
+          str(said))
 
     # AU3 B72: two decimals when peak and threshold round alike; empty error text named; signalling close
     check("AU3 B72 near miss shows two decimals, others one",
@@ -7067,6 +7115,249 @@ async def test_420():
           'if not _go2rtc_relayed(ffmpeg_url):\n                lowlat_args += ["-probesize", "32", "-analyzeduration", "0"]' in src)
 
 
+# ── BA. B96 the log; C37 storage warning, Overwrite or Stop ────────────────
+async def test_b96_c37():
+    print("\n[BA] B96 the log (repeats, the 7-day file, Diagnostics); C37 storage limits")
+    from aiohttp.test_utils import TestServer, TestClient
+    D = sys.modules["anycam_disk"]
+    F = cd._repeat_filter
+
+    # BA1 the repeat limit: same message, other numbers: once, then once in 30 min with a count
+    def rec(msg, t, level=logging.WARNING):
+        r = logging.LogRecord("anycam", level, __file__, 1, msg, None, None)
+        r.created = t
+        return r
+    F.reset()
+    a = rec("go2rtc: PUT preload anycam_10_0_0_9_554_ch2_ab12 failed — HTTP 500: dial tcp 10.0.0.9:554: no route", 0.0)
+    b = rec("Stream BUF:10.0.0.9_554_ch2 ffmpeg stderr: [tcp @ 0x55c9392ec0] failed after 8000000 us", 1.0)
+    shown = [F.filter(a), F.filter(b),
+             F.filter(rec("Stream BUF:10.0.0.9_554_ch2 ffmpeg stderr: [tcp @ 0x7f00aa] failed after 9000000 us", 60.0)),
+             F.filter(rec("Stream BUF:10.0.0.9_554_ch4 ffmpeg stderr: [tcp @ 0x7f00ab] failed after 9000000 us", 61.0)),
+             F.filter(rec("Stream BUF:10.0.0.9_554_ch2 ffmpeg stderr: [tcp @ 0x7f00ac] failed after 1 us", 120.0)),
+             F.filter(rec("Motion [cam1]: largest change 3.0% of the picture", 121.0, logging.INFO)),
+             F.filter(rec("Motion [cam1]: largest change 3.0% of the picture", 122.0, logging.INFO))]
+    check("BA1 B96 a repeated warning shows once; another camera and INFO lines always show",
+          shown == [True, True, False, True, False, True, True], str(shown))
+    again = rec("Stream BUF:10.0.0.9_554_ch2 ffmpeg stderr: [tcp @ 0x7f00ad] failed after 2 us", 1802.0)
+    ok = F.filter(again)
+    check("BA1 ... after 30 min it shows again, with the count of the lines it held back",
+          ok and "(also 2 time(s) in the last 30 min)" in again.getMessage(), again.getMessage())
+    F.reset()
+
+    # BA2 the 7-day log file and the Download Log button
+    real_dir, real_listener = cd.LOG_DIR, cd._LOG_LISTENER
+    cd.LOG_DIR = SCRATCH / "logs"
+    cd._LOG_LISTENER = None
+    root = logging.getLogger()
+    before = list(root.handlers)
+    try:
+        started = cd._start_file_log()
+        cd.log.info("BA2 a line for the file, rtsp://admin:secret@10.0.0.9/live")
+        cd._LOG_LISTENER.stop()
+        today = (cd.LOG_DIR / cd.LOG_FILE_NAME).read_text(encoding="utf-8")
+        check("BA2 B96 the log file is written, with the date, and without the password",
+              started and "BA2 a line for the file" in today and "secret" not in today
+              and re.search(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[INFO\]", today, re.M) is not None,
+              today[-300:])
+        (cd.LOG_DIR / (cd.LOG_FILE_NAME + ".2026-12-01")).write_bytes(b"OLDER DAY\n")
+        app = web.Application()
+        app.router.add_get("/api/logfile", cd.api_logfile)
+        client = TestClient(TestServer(app)); await client.start_server()
+        try:
+            r = await client.get("/api/logfile")
+            body = await r.text()
+            disp = r.headers.get("Content-Disposition", "")
+        finally:
+            await client.close()
+        check("BA2 ... Download Log sends every day in one file, oldest first, named with dashes",
+              r.status == 200 and body.startswith("OLDER DAY\n") and "BA2 a line for the file" in body
+              and re.search(r'filename="anycam-log-\d{8}-\d{6}\.log"', disp) is not None, f"{r.status} {disp}")
+        cd.LOG_DIR = SCRATCH / "no-logs-here"
+        r = await cd.api_logfile(make_mocked_request("GET", "/api/logfile"))
+        check("BA2 ... with no log file: a clear 404, not a crash", r.status == 404 and b"No log file" in r.body)
+        check("BA2 ... config.yaml maps the add-on's config folder, where the file is",
+              "type: addon_config" in (REPO / "config.yaml").read_text(encoding="utf-8"))
+    finally:
+        if cd._LOG_LISTENER is not None:
+            for h in cd._LOG_LISTENER.handlers:
+                h.close()
+        for h in list(root.handlers):
+            if h not in before:
+                root.removeHandler(h)
+        cd.LOG_DIR, cd._LOG_LISTENER = real_dir, real_listener
+
+    # BA3 the Diagnostics switch: DEBUG for 24 h, kept across a restart, off on request
+    real_until = cd._level_filter.debug_until
+    cd._level_filter.debug_until = 0.0
+    try:
+        dbg = rec("a debug line", time.time(), logging.DEBUG)
+        off_before = not cd._level_filter.filter(dbg)
+        r = await cd.api_diagnostics(make_mocked_request("POST", "/api/diagnostics"))
+        check("BA3 B96 a bad request is refused", r.status == 400)
+        class _Req:
+            method = "POST"
+            def __init__(self, body): self.body = body
+            async def json(self): return self.body
+        r = await cd.api_diagnostics(_Req({"on": True}))
+        st = json.loads(r.body)
+        on_now = cd._level_filter.filter(rec("a debug line", time.time(), logging.DEBUG))
+        check("BA3 ... on: DEBUG lines pass for 24 hours, and the page is told until when",
+              off_before and on_now and abs(st["until"] - (time.time() + 24 * 3600)) < 60
+              and st["config_on"] is False, str(st))
+        cd._level_filter.debug_until = 0.0
+        cd._diag_load()
+        check("BA3 ... a restart keeps it on until its time ends", cd._level_filter.debug_until > time.time())
+        r = await cd.api_diagnostics(_Req({"on": False}))
+        check("BA3 ... off: DEBUG lines stop", json.loads(r.body)["until"] == 0
+              and not cd._level_filter.filter(rec("a debug line", time.time(), logging.DEBUG)))
+        cd._level_filter.debug_until = time.time() - 1
+        check("BA3 ... after 24 h it is off by itself",
+              not cd._level_filter.filter(rec("a debug line", time.time(), logging.DEBUG))
+              and cd._diag_state()["until"] == 0)
+        html = cd.build_html()
+        check("BA3 ... the Storage tab has Download Log and the Diagnostics switch",
+              'onclick="downloadLog()"' in html and 'id="diag-btn"' in html and "function toggleDiag" in html)
+        cfg = (REPO / "config.yaml").read_text(encoding="utf-8")
+        check("BA3 ... Log Debug is off by default", "  log_debug: false\n" in cfg)
+    finally:
+        cd._level_filter.debug_until = real_until
+
+    # BA4-BA8 C37: a fake disk. used = other + every file under the recordings folder.
+    media = SCRATCH / "ba_media"
+    disk = {"total": 1000, "other": 0}
+
+    def fake_usage(path):
+        used = disk["other"] + sum(f.stat().st_size for f in media.rglob("*") if f.is_file())
+        return {"dev": 7, "pct": used / disk["total"] * 100.0, "total": disk["total"],
+                "free": disk["total"] - used, "path": Path(path)}
+
+    notes, gone = [], []
+
+    async def fake_notify(title, message, note_id):
+        notes.append((note_id, title, message))
+
+    async def fake_api(method, path, payload=None):
+        if path.endswith("persistent_notification/dismiss"):
+            gone.append(payload["notification_id"])
+        return {}
+
+    def make(rel, size, age_s):
+        f = media / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * size)
+        t = time.time() - age_s
+        os.utime(f, (t, t))
+        return f
+
+    U = sys.modules["anycam_upload"]
+    real_queue = list(U._QUEUE)
+    D._STATE.clear(); D._LIMIT_SAID["said"] = False
+    cd._MOTION.clear()
+    with _Swap(MEDIA_DIR=media, _usage=fake_usage, _ha_notify=fake_notify, _ha_api=fake_api,
+               CFG_STORAGE_WARN=50, CFG_STORAGE_FULL=75, CFG_STORAGE_ACTION="overwrite",
+               disk_recording_allowed=REAL_DISK_ALLOWED):
+        try:
+            media.mkdir(parents=True, exist_ok=True)
+            # BA4 the warning: one notification, gone when the use falls 5 points below
+            disk["other"] = 550
+            await D.disk_check(); await D.disk_check()
+            warn_notes = [n for n in notes if n[0] == "anycam_storage_warning_7"]
+            check("BA4 C37 at the warning limit: one Home Assistant notification, not one a minute",
+                  len(warn_notes) == 1 and "55% full" in warn_notes[0][1]
+                  and "At 75% AnyCam deletes the oldest recordings" in warn_notes[0][2], str(notes))
+            disk["other"] = 470
+            await D.disk_check()
+            check("BA4 ... 47% is not 5 points below: it stays", gone == [])
+            disk["other"] = 440
+            await D.disk_check()
+            check("BA4 ... 44%: the notification goes away", gone == ["anycam_storage_warning_7"], str(gone))
+
+            # BA5 Overwrite: the oldest recordings go, never the protected files
+            notes.clear(); gone.clear()
+            disk["other"] = 300
+            queued = make("lorex-ch2/LorexCH2-20261101-080000-part01.mp4", 60, 90000)
+            own = make("lorex-ch2/holiday.mp4", 60, 80000)
+            copy = make("settings/anycam-motion-20261101-080000.json", 60, 70000)
+            old_ul = make("lorex-ch2/LorexCH2_20261101_090000_part01.mp4", 60, 60000)    # an older name form
+            old1 = make("lorex-ch4/LorexCH4-Driveway-20261101-100000-part01.mp4", 60, 50000)
+            mid = make("lorex-ch4/LorexCH4-Driveway-20261101-110000-part02.mp4", 60, 40000)
+            new = make("lorex-ch4/LorexCH4-20261102-120000.mp4", 60, 30000)
+            fresh = make("lorex-ch4/LorexCH4-20261205-120000-part01.mp4", 60, 10)
+            U._QUEUE[:] = [{"file": str(queued), "camera_id": "c", "tries": 0, "next": 0.0}]
+            # 300 + 8 x 60 = 780 → 78%; Overwrite deletes down to 70%
+            CAP.lines.clear()
+            allowed = await D.disk_check()
+            left = sorted(p.name for p in media.rglob("*") if p.is_file())
+            check("BA5 C37 Overwrite deletes the oldest recordings until 5 points below the limit",
+                  not old_ul.exists() and not old1.exists() and mid.exists() and new.exists()
+                  and allowed == {7: True}, str(left))
+            check("BA5 ... never a file that waits for Remote Storage, one AnyCam did not name, "
+                  "a settings copy or a file still being written",
+                  queued.exists() and own.exists() and copy.exists() and fresh.exists(), str(left))
+            line = next((l for l in CAP.lines if "deleted the 2 oldest recording file(s)" in l), "")
+            check("BA5 ... one log line says what went, and one notification says Overwrite started",
+                  "was 78% full (limit 75%)" in line and "now 66%" in line
+                  and [n[1] for n in notes if n[0] == "anycam_storage_full_7"] == ["AnyCam: deleting the oldest recordings"],
+                  f"{line} {notes}")
+
+            # BA6 nothing left to delete: other files fill the disk, so recording stops
+            notes.clear(); gone.clear()
+            disk["other"] = 900
+            ok = await D.disk_recording_allowed(media / "lorex-ch4")
+            stop_notes = [n for n in notes if n[1] == "AnyCam: recording stopped"]
+            check("BA6 C37 Overwrite with nothing left to delete: no recording, and the reason is told",
+                  ok is False and stop_notes and "no old recordings left to delete" in stop_notes[0][2]
+                  and D.disk_status()["recording_stopped"] is True, str(notes))
+            check("BA6 ... the protected files are still there", queued.exists() and own.exists() and fresh.exists())
+            disk["other"] = 100
+            ok = await D.disk_recording_allowed(media / "lorex-ch4")
+            check("BA6 ... below the limit again: recording goes on, the notification goes",
+                  ok is True and "anycam_storage_full_7" in gone and D.disk_status()["recording_stopped"] is False,
+                  str(gone))
+
+            # BA7 Stop: nothing is deleted, no new recording
+            notes.clear(); gone.clear(); D._STATE.clear()
+            cd.CFG_STORAGE_ACTION = "stop"
+            disk["other"] = 700
+            before_files = sorted(p.name for p in media.rglob("*") if p.is_file())
+            ok = await D.disk_recording_allowed(media)
+            after_files = sorted(p.name for p in media.rglob("*") if p.is_file())
+            stop_notes = [n for n in notes if n[1] == "AnyCam: recording stopped"]
+            check("BA7 C37 Stop: no new recording, nothing deleted, one notification",
+                  ok is False and before_files == after_files and len(stop_notes) == 1
+                  and "the full-limit choice is Stop" in stop_notes[0][2], str(notes))
+            st = await cd.api_storage_list(make_mocked_request("GET", "/api/storage"))
+            dk = json.loads(st.body)["disk"]
+            check("BA7 ... the Storage tab gets the limits and the stop",
+                  dk["warn_pct"] == 50 and dk["full_pct"] == 75 and dk["full_action"] == "stop"
+                  and dk["recording_stopped"] is True, str(dk))
+
+            # BA8 a recording start asks first; a refused start is counted, not logged at INFO
+            async def refuse(path):
+                return False
+            cd.disk_recording_allowed = refuse
+            ms = cd._motion_state("cam1"); ms["recording"] = False; ms.pop("q15", None)
+            await cd._start_recording("cam1", camera(), "rtsp://10.0.0.33/x")
+            check("BA8 C37 at the full limit the recorder does not start, and the 15-minute line counts it",
+                  ms["recording"] is False and ms["q15"].get("diskfull") == 1 and "proc" in ms
+                  and ms["proc"] is None, str(ms.get("q15")))
+
+            # BA9 a warning limit at or above the full limit is moved below it, with one warning
+            cd.CFG_STORAGE_WARN, cd.CFG_STORAGE_FULL = 80, 75
+            CAP.lines.clear()
+            w1 = D.limits(); w2 = D.limits()
+            check("BA9 C37 a warning limit not below the full limit comes 5 points under it, said once",
+                  w1[0] == 70 and w2[0] == 70
+                  and sum("is not below the full limit" in l for l in CAP.lines) == 1, str(CAP.lines[-2:]))
+        finally:
+            U._QUEUE[:] = real_queue
+            D._STATE.clear(); D._LIMIT_SAID["said"] = False
+            cd._MOTION.clear()
+    run = (REPO / "run.sh").read_text(encoding="utf-8")
+    check("BA10 C37 run.sh passes the three storage settings to the add-on",
+          all(f"export {k}=" in run for k in ("STORAGE_WARNING_PCT", "STORAGE_FULL_PCT", "STORAGE_FULL_ACTION")))
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -7130,6 +7421,7 @@ async def main():
     await test_410()
     await test_411()
     await test_420()
+    await test_b96_c37()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
