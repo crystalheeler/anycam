@@ -21,6 +21,8 @@ since 3.6.0-rc1.0), `anycam_gate.py` (the connection gate for rate-limited
 cameras, since 3.8.1; also run by go2rtc as a source command),
 `anycam_backup.py` (copies of the motion and zone settings, since 3.8.3),
 `anycam_net.py` (the add-on's own network addresses for go2rtc, since 4.2.0),
+`anycam_disk.py` (the storage warning, and Overwrite or Stop at the full
+limit, since 4.3.0),
 `anycam_host.py` (the link between them). A new file must be
 added to `anycam_modules.py` and to the Dockerfile's COPY lines; the release
 gate checks both. Package with `python package_release.py`.
