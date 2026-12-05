@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 2 November 2026. Store version: 4.2.0 (B92, B93, B89, B90, B82, B83, B94; released 2026-10-31). B62 (4.2.0 field test, 31 Oct): no public route any more; Test System A still freezes over its relayed VPN link (a symmetric NAT, no IPv6); go2rtc still drops the add-on's 172.16/12 address (B95). rc numbers are single-digit (CrystalHeeler, 2026-10-10).
+**Compiled:** Updated 5 December 2026. Store version: 4.2.0 (B92, B93, B89, B90, B82, B83, B94; released 2026-10-31). B62 (4.2.0 field test, 31 Oct): no public route any more; Test System A still freezes over its relayed VPN link (a symmetric NAT, no IPv6); go2rtc still drops the add-on's 172.16/12 address (B95). rc numbers are single-digit (CrystalHeeler, 2026-10-10).
 **Purpose:** the open task list. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -17,7 +17,8 @@
 5. **D8:** the research is done; CrystalHeeler chooses the TVs and the mode.
 6. **D9 (approved 2 Nov, not scheduled):** Anona cards use the Anona engine and Anona's cloud, the only B92 exception. Detection: 70mai's MAC prefix plus port 1911. CrystalHeeler builds it later.
 7. **B96 (Discuss):** the log export holds 5 hours; the proposal keeps about 4 days in 10,000 lines. CrystalHeeler confirms the scope.
-8. **Waiting on CrystalHeeler:** zones clear of the street (B88, driveway-right, the patio camera's top edge); B86, F11, B33, C23.
+8. **C37 (Discuss):** storage warning (50%) and Overwrite or Stop at a full limit (75%). CrystalHeeler answers the open points.
+9. **Waiting on CrystalHeeler:** zones clear of the street (B88, driveway-right, the patio camera's top edge); B86, F11, B33, C23.
 
 ---
 
@@ -62,6 +63,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
+| C37 | Discuss | **Storage warning, and Overwrite or Stop when the disk fills** | Requested 5 Dec 2026 in 4.2.0 by CrystalHeeler | AnyCam shows the disk use only on the Storage tab (a bar: % used, GB free). Nothing checks it in the background, Home Assistant gets no warning, and a full disk makes recordings fail | • Two settings: storage warning at 50% (default) and the full limit at 75% (default), with a choice of Overwrite or Stop. The warning must be lower than the full limit. • AnyCam checks the disk that holds the recordings folder every 60 s and before each recording. • At the warning limit: one Home Assistant notification (persistent_notification); AnyCam removes it when the use falls 5 points below the limit. • At the full limit, Overwrite: delete the oldest recordings until the use is 5 points below the limit. It never deletes the settings copies, a file being written, or a file still waiting for Remote Storage. If nothing is left to delete, AnyCam stops recording and sends a notification. • At the full limit, Stop: no new recordings until the use falls below the limit; live view and motion detection go on; one notification. • Open: the default choice (Overwrite or Stop); the whole disk or a size for AnyCam's recordings only; the Configuration tab or the Storage tab for the settings |
 | C36 | Discuss | **Remove the Live choice and the automatic switch (C35)?** | Requested 30 Oct 2026 in 4.1.2 by CrystalHeeler | C35 was built for B62. The cause of B62 was outside AnyCam's player: go2rtc's STUN servers sent the video over the internet, go2rtc hid the add-on's 172.16/12 addresses (both fixed in 4.2.0), and Test System A's router keeps its VPN link relayed. The player falls back to MSE by itself when WebRTC does not connect (mode webrtc,mse), without C35 | • Field-test 4.2.0 first. • If WebRTC plays steadily on both systems: remove the Live choice, the automatic switch and its toast. • Decide whether to keep the MSE live-edge jump, which helps the built-in MSE fall-back |
 | C23 | You | **Storage tab revamp** | Discovered 05 Oct 2026 in 3.7.0-rc2.0 (CrystalHeeler's request) | CrystalHeeler wants a larger revamp of the Storage tab; details to follow. Known fault: on a phone held upright the file names are hidden, because the fixed columns need 480 px. | • CrystalHeeler sends the revamp list. • A design discussion before any code. |
 | C25 | Later | **A better on/off design for Remote Storage** | Discovered 05 Oct 2026 in 3.7.0-rc2.0 (CrystalHeeler's request) | The camera choice "Do not upload" is an awkward way to turn Remote Storage off. | Design an "Enable remote storage" toggle or checkbox; discuss when CrystalHeeler picks it up. |
