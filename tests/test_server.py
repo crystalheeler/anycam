@@ -2852,7 +2852,7 @@ async def test_credentials():
     import re as _re
     calls = {"validate": [], "find": [], "find_kw": [], "probe": [], "waits": [], "onvif_snap": []}
 
-    def validate(ip, port, urls, user, pw, timeout, meta=None, label=""):
+    def validate(ip, port, urls, user, pw, timeout, meta=None, label="", reconnect_wait_s=0.0):
         calls["validate"].append((port, list(urls), label))
         return {u: (bool(_re.search(r"channel=[23]&subtype=0|channel=2&subtype=1", u))
                     if "realmonitor" in u
@@ -7358,6 +7358,140 @@ async def test_b96_c37():
           all(f"export {k}=" in run for k in ("STORAGE_WARNING_PCT", "STORAGE_FULL_PCT", "STORAGE_FULL_ACTION")))
 
 
+
+async def test_431():
+    print("\n[BB] 4.3.1 B97 login check, B98 card pictures, B99 mDNS, B100 frame rate and RTSP walk")
+    loop = asyncio.get_running_loop()
+    G = sys.modules["anycam_go2rtc"]
+    keep = dict(cd.CAMERAS)
+    ready = cd._GO2RTC_READY
+    try:
+        # BB1 B97: while AnyCam checks a camera after its login, the card is told to wait
+        cd.CAMERAS.clear()
+        cd.CAMERAS["ms"] = {"id": "ms", "ip": "10.0.0.22", "stream_url": "rtsp://10.0.0.22:554/11"}
+        cd._GO2RTC_READY = True
+        G.LOGIN_CHECKS.add("ms")
+        r = await cd.api_go2rtc_card(make_mocked_request(
+            "GET", "/api/go2rtc/card/ms", match_info={"camera_id": "ms"}))
+        body = json.loads(r.body)
+        check("BB1 B97 during the login check the card is told to wait 3 s, not to fail",
+              body == {"ok": False, "reason": G.LOGIN_CHECK_REASON, "wait_ms": 3000}, str(body))
+
+        # BB2 B97: the mark ends with the check, also when the check fails
+        async def boom():
+            raise RuntimeError("ffprobe failed")
+        A = sys.modules["anycam_credentials"]
+        await A._login_check("ms", asyncio.sleep(0))
+        gone_ok = "ms" not in G.LOGIN_CHECKS
+        G.LOGIN_CHECKS.add("ms")
+        try:
+            await A._login_check("ms", boom())
+        except RuntimeError:
+            pass
+        check("BB2 B97 the login check mark ends with the check, also after an error",
+              gone_ok and "ms" not in G.LOGIN_CHECKS)
+        src = Path(A.__file__).read_text(encoding="utf-8")
+        check("BB2 ... the codec check after an ONVIF login runs under the mark",
+              "LOGIN_CHECKS.add(cid)" in src and "_login_check(cid, _fix_codec())" in src)
+
+        # BB3 B97: the log names the camera, not the network, when go2rtc gave no answer
+        line = cd._live_fail_line("ms", "card", "no video within 15 s (the camera did not answer)")
+        check("BB3 B97 no answer from the camera: the log says so and when the card tries again",
+              "did not answer go2rtc" in line and "1 minute" in line and "losing data" not in line, line)
+
+        # BB4 B98: a card's pictures come from the smallest measured RTSP stream
+        ms = {"stream_url": "rtsp://10.0.0.22:554/11", "stream_width": 3840, "stream_codec": "h264",
+              "stream_profiles": [
+                  {"url": "rtsp://10.0.0.22:554/11", "stream_width": 3840, "stream_codec": "h264"},
+                  {"url": "rtsp://10.0.0.22:554/12", "stream_width": 1280, "stream_height": 720,
+                   "stream_codec": "h264"},
+                  {"url": "rtsp://10.0.0.22:554/13", "stream_width": 640, "stream_codec": "mjpeg"},
+                  {"url": "http://10.0.0.22/snap.jpg", "stream_width": 320}]}
+        pick = cd._card_snap_stream(ms)
+        only_main = dict(ms, stream_profiles=ms["stream_profiles"][:1])
+        unknown = dict(ms, stream_profiles=[ms["stream_profiles"][0], {"url": "rtsp://10.0.0.22:554/12"}])
+        check("BB4 B98 the card reads the 1280-wide RTSP sub-stream; never MJPEG, HTTP or a stream of unknown size",
+              pick and pick["url"].endswith("/12") and cd._card_snap_stream(only_main) is None
+              and cd._card_snap_stream(unknown) is None and cd._card_snap_stream({"stream_url": ""}) is None,
+              str(pick))
+
+        # BB5 B98: the choice per ffmpeg run, and the main stream after a sub-stream with no picture
+        cd.CAMERAS["ms"] = ms
+        st = {}
+        S = sys.modules["anycam_snap"]
+        sw = S._card_snap_choice("ms", ms, st, "sw")
+        hevc_sub = dict(ms, stream_profiles=[ms["stream_profiles"][0],
+                                             dict(ms["stream_profiles"][1], stream_codec="hevc")])
+        cd.CAMERAS["ms"] = hevc_sub
+        hw = S._card_snap_choice("ms", hevc_sub, {}, "hw:h264_v4l2m2m")
+        cd.CAMERAS["ms"] = ms
+        check("BB5 B98 software decode takes the sub-stream; a hardware decoder for another codec does not",
+              sw and st.get("card_sub_run") is True and hw is None)
+        S._card_sub_gave_nothing("ms", st, 12, False)
+        after_frames = st.get("card_sub_failed")
+        S._card_sub_gave_nothing("ms", st, 0, True)
+        after_focus = st.get("card_sub_failed")
+        S._card_sub_gave_nothing("ms", st, 0, False)
+        check("BB5 ... a sub-stream run with no picture: the main stream from then on (not after pictures, "
+              "not for Enhanced View)",
+              not after_frames and not after_focus and st.get("card_sub_failed") is True
+              and S._card_snap_choice("ms", ms, st, "sw") is None and st["card_sub_run"] is False)
+        snap_src = Path(S.__file__).read_text(encoding="utf-8")
+        check("BB5 ... the card's ffmpeg run uses the choice, before the 4K keyframe rule",
+              snap_src.index("elif card_sub := _card_snap_choice(") < snap_src.index("elif is_hevc and stream_w >= 3840:"))
+    finally:
+        G.LOGIN_CHECKS.discard("ms")
+        cd._GO2RTC_READY = ready
+        cd.CAMERAS.clear(); cd.CAMERAS.update(keep)
+
+    # BB6 B99: only answers count, and never from the add-on's own addresses
+    import struct as _st
+    question = _st.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + b"\x07_camera\x04_tcp\x05local\x00"
+    answer = _st.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 0) + b"\x07_camera\x04_tcp\x05local\x00"
+    scan_src = Path(sys.modules["anycam_scan"].__file__).read_text(encoding="utf-8")
+    check("BB6 B99 an mDNS question is not an answer; an answer is; too short is neither",
+          not cd.mdns_is_answer(question) and cd.mdns_is_answer(answer) and not cd.mdns_is_answer(b"\x00\x00\x84"))
+    check("BB6 ... the scan skips questions and the add-on's own addresses",
+          "if not mdns_is_answer(data) or ip in own:" in scan_src
+          and "own = {a for _, a in anycam_net.interface_addresses()}" in scan_src)
+
+    # BB7 B100: the frame rate; a short probe's average of 0.2 is no rate
+    check("BB7 B100 frame rate: 25 kept; 1/5 average -> the stated 15; nothing sensible -> 0 (unknown)",
+          cd._probe_fps({"avg_frame_rate": "25/1"}) == 25
+          and cd._probe_fps({"avg_frame_rate": "1/5", "r_frame_rate": "15/1"}) == 15
+          and cd._probe_fps({"avg_frame_rate": "1/5", "r_frame_rate": "90000/1"}) == 0
+          and cd._probe_fps({"avg_frame_rate": "0/0"}) == 0 and cd._probe_fps({}) == 0)
+
+    # BB8 B100: a camera that closes the connection after TEARDOWN: a new connection, no reset counted
+    rst = []
+    real_rst = cd._record_rst_observation
+    cd._record_rst_observation = lambda host: rst.append(host)
+    srv = _FakeRTSP({"/11": "ok_die", "/12": "ok"})
+    try:
+        urls = [f"rtsp://127.0.0.1:{srv.port}/11", f"rtsp://127.0.0.1:{srv.port}/12"]
+        t0 = time.monotonic()
+        res = await loop.run_in_executor(None, lambda: cd._validate_rtsp_urls_single_socket(
+            "127.0.0.1", srv.port, urls, "admin", "good", 3.0, None, "", 0.2))
+        took = time.monotonic() - t0
+    finally:
+        srv.stop()
+        cd._record_rst_observation = real_rst
+    check("BB8 B100 closed after TEARDOWN: the next address is checked on a new connection",
+          res == {urls[0]: True, urls[1]: True}, str(res))
+    check("BB8 ... the close is not counted as a reset, and the wait stays short", rst == [] and took < 6, f"{rst} {took:.1f}s")
+    srv = _FakeRTSP({"/11": "ok_die", "/12": "ok"})
+    cd._record_rst_observation = lambda host: rst.append(host)
+    try:
+        res2 = await loop.run_in_executor(None, lambda: cd._validate_rtsp_urls_single_socket(
+            "127.0.0.1", srv.port, [f"rtsp://127.0.0.1:{srv.port}/12", f"rtsp://127.0.0.1:{srv.port}/11"],
+            "admin", "good", 3.0, None, ""))
+    finally:
+        srv.stop()
+        cd._record_rst_observation = real_rst
+    check("BB8 ... without a close, one connection as before",
+          all(res2.values()) and rst == [], str(res2))
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -7422,6 +7556,7 @@ async def main():
     await test_411()
     await test_420()
     await test_b96_c37()
+    await test_431()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 

@@ -575,6 +575,29 @@ console.log('\n[S] live cards');
         && !fetched.some(u => /\/api\/live_fail$/.test(u)),
         JSON.stringify({same: cst('mode') === sm, removed: sm.el._removed, snaps, fetched}));
 
+  // 4.3.1 (B97): AnyCam still checks the camera after its login: the card waits
+  cardInfo = {ok: false, reason: 'checking the camera after its login', wait_ms: 3000};
+  drawCard('chk');
+  fetched.length = 0; snaps.length = 0;
+  g("cardLiveAttach('chk')"); await flush(); await flush();
+  check('B97 login check: the card waits, no still pictures, no failure report',
+        cst('chk') && !cst('chk').el && !snaps.includes('chk')
+        && !fetched.some(u => /\/api\/live_fail$/.test(u))
+        && cards.chk.ph.textContent === g('CARD_LOGIN_CHECK_TEXT'), JSON.stringify({snaps, fetched}));
+  cardInfo = {ok: true, stream: 'anycam_chk_c0'};
+  fetched.length = 0;
+  advance(3000); await flush(); await flush();
+  check('B97 ... after 3 s it asks again and goes live',
+        cst('chk') && cst('chk').el && fetched.some(u => /\/api\/go2rtc\/card\/chk/.test(u)));
+  // 4.3.1 (B97): a camera that did not answer: live again after 1 minute, by a timer
+  g("_cardLiveFail('chk', _cardLive['chk'], 'no video within 15 s (the camera did not answer)', false)");
+  check('B97 a camera that did not answer: still pictures, retry in 1 minute',
+        !cst('chk') && snaps.includes('chk')
+        && Math.abs(g("_cardLiveOff['chk'].retryAt") - Date.now() - g('CARD_LIVE_BUSY_RETRY_MS')) < 1000);
+  g("_cardLiveOff['chk'].retryAt = 1");   // the page's clock is the real one; the minute has passed
+  advance(60200); await flush(); await flush();
+  check('B97 ... the timer starts live view again', !!cst('chk') && !g("_cardLiveOff['chk']"));
+
   // 3.1.0 (C19): an MJPEG camera's card plays its MJPEG stream
   {
     const sockets = [], urls = [], revoked = [];
@@ -1293,7 +1316,12 @@ console.log('\n[3.9.0] cards stay paused behind Enhanced View (B81), playback nu
   globalThis.__nv2 = {pc: {getStats: async () => new Map([['r', {type: 'inbound-rtp', kind: 'video', packetsReceived: 100, packetsLost: 1}]])}};
   globalThis.__nv3 = {video: {buffered: {length: 0}}};
   globalThis.__nv4 = {video: {buffered: {length: 1}}};
+  globalThis.__nv5 = {pc: {remoteDescription: null, getStats: async () => new Map()}};   // 4.3.1 (B97)
   const c = await Promise.all([1, 2, 3, 4].map(i => g('_noVideoCause(__nv' + i + ')')));
+  check('B97 no answer from go2rtc: the camera did not answer', await g('_noVideoCause(__nv5)') === 'the camera did not answer');
+  check('B97 ... the advice names the camera, not the network',
+        g("_noVideoHelp('no video within 15 s (the camera did not answer)')") === g('CAMERA_BUSY_HELP')
+        && !g('CAMERA_BUSY_HELP').includes('network'));
   check('B83 the cause: 30% lost; video with little loss; nothing; MSE data',
         c.join('|') === '30% of packets lost|video arrived, no picture|no video arrived|video arrived, no picture', c.join('|'));
   check('B83 ... the advice: network, codec, or both',
