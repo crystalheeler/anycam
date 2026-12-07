@@ -1,18 +1,18 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 6 December 2026. Store version: 4.3.1 (B97-B100, released 6 Dec). Next build: scope to confirm (B101, then D10, D11 and F12). Waiting on CrystalHeeler: the 4.3.1 field test and the B62 phone check.
+**Compiled:** Updated 6 December 2026. Store version: 4.3.2 (B101, B91; released 6 Dec). Building 4.4.0: D10, D11, F12, B59. Waiting on CrystalHeeler: the field test and the B62 phone check.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
 
 ---
 
-## Next up: 4.3.1 field test, B62 check, next build scope
+## Next up: 4.4.0 build, then the field test
 
-0. **Published 6 Dec 2026:** 4.3.1 (B97-B100).
-1. **4.3.1 field test (CrystalHeeler):** Microseven login on a new install, smooth still pictures, Log Debug off; send the log after 2 days.
-2. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
-3. **Next build (scope to confirm):** B101 first; then D10, D11 and F12. B91 and B59 proposed.
+0. **Published 6 Dec 2026:** 4.3.2 (B101, B91), after 4.3.1 (B97-B100).
+1. **4.4.0 (in progress, ordered 6 Dec):** D10, D11, F12, B59; build, push and publish.
+2. **Field test (CrystalHeeler):** Microseven login on a new install, smooth still pictures; AnyCam opens through Home Assistant only. Send the log.
+3. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
 4. **D9:** approved 2 Nov, not scheduled.
 5. **Waiting on CrystalHeeler:** zones clear of the street (B88); B86, B76, B77, B33, C23, F11.
 
@@ -42,10 +42,8 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| B101 | Ready | **AnyCam's page is open to the whole network** | Discovered 6 Dec 2026 in 4.3.1; confirmed by CrystalHeeler | AnyCam listens on port 8099 on every network, with no login check. Any device on the network can open the page, see the cameras and change their logins. | • Accept only Home Assistant's ingress (172.30.32.2) and the Pi itself (127.0.0.1); refuse all others. • D10 connects through 127.0.0.1, so it keeps working. |
 | B88 | Discuss | **Driveway-left records cars on the street at night** | Discovered 26 Oct 2026 in 4.1.0 running on Test System B | Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people. | • CrystalHeeler redraws the zones clear of the street. • Later: a person and vehicle classifier per zone. |
 | B86 | Discuss | **Insects record the back yard at night** | Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B | Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones. | • CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only". • Later: minimum object size and tracking (C32). |
-| B91 | Discuss | **A recording stream stays off for minutes after a DVR outage** | Discovered 30 Oct 2026 in 4.1.2 running on Test System B | After a 1-2 min DVR outage, one recording stream came back only after 11 min, because each retry waits longer. Recordings then miss the seconds before the movement. | • Retry every 10 s once go2rtc shows video again. • Cap the wait at 1 min. |
 | B62 | You | **Phone live view freezes on Test System A** | Discovered 15 Oct 2026 in 3.8.0 running on Test System A | Away from home, the phone's video lost up to 27% of its packets, because the site's router let ZeroTier only relay. Since about November the site has IPv6, and ZeroTier connects direct. | • CrystalHeeler checks live view on the phone away from home. • If it plays smoothly: close B62 and decide C36. |
 | B76 | You | **Insects are still recorded** | Discovered 24 Oct 2026 in 3.8.3 running on Test System B | Insects near the lens at night still start recordings. The sample clip's cause was B78, since fixed. | • CrystalHeeler checks night recordings for insects. • Later: tracking over several pictures (C32). |
 | B77 | You | **Light changes are still recorded** | Discovered 24 Oct 2026 in 3.8.3 running on Test System B | The day-to-night switch still starts a recording. The cause was B73, since fixed. | CrystalHeeler checks a day-to-night switch. |
@@ -87,6 +85,8 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| AnyCam's page was open to the whole network (B101) | This plan, B101 | 4.3.2 (published 2026-12-06): only Home Assistant's ingress and the Pi itself are served; others get 403. Tests CC1-CC4 |
+| A recording stream stayed off for minutes after a DVR outage (B91) | This plan, B91 | 4.3.2 (published 2026-12-06): the wait is capped at 1 min, and ends after 10 s once detection is back. Tests CC5-CC6 |
 | The Microseven's card did not play live after its first login (B97) | This plan, B97 | 4.3.1 (published 2026-12-06): LOGIN_CHECKS marks a camera during the codec check after an ONVIF login; /api/go2rtc/card answers wait_ms 3000 and the card shows the check, with no still pictures and no failure report. No answer from go2rtc (no remote description) is "the camera did not answer", with its own advice, and the card tries live again after 1 min by a timer. Tests BB1-BB3, page checks B97. Not field-tested |
 | A card's still pictures decoded the camera's 4K stream (B98) | This plan, B98 | 4.3.1 (published 2026-12-06): _card_snap_stream: the smallest measured RTSP stream narrower than the main one, never MJPEG or HTTP; back to the main stream after a sub-stream run with no picture. Tests BB4-BB5. Not field-tested |
 | The scan counted the add-on's own mDNS questions as cameras (B99) | This plan, B99 | 4.3.1 (published 2026-12-06): only answers (QR bit), never from the add-on's own interface addresses. Test BB6. Not field-tested |

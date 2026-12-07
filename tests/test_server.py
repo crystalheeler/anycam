@@ -7359,6 +7359,71 @@ async def test_b96_c37():
 
 
 
+async def test_432():
+    print("\n[CC] 4.3.2 B101 ingress only, B91 recording stream retry")
+    from unittest import mock
+    N = sys.modules["anycam_net"]
+    M = sys.modules["anycam_motion"]
+
+    # CC1 B101: only Home Assistant's ingress proxy and the Pi itself may call AnyCam
+    good = ["172.30.32.2", "127.0.0.1", "::1", "::ffff:172.30.32.2", "::ffff:127.0.0.1"]
+    bad = ["172.30.32.1", "10.0.0.5", "192.168.50.20", "fe80::1%eth0", "", None, "not-an-ip"]
+    check("CC1 B101 ingress and loopback are let in; other addresses are not",
+          all(N.is_allowed_client(a) for a in good) and not any(N.is_allowed_client(a) for a in bad),
+          str([a for a in good if not N.is_allowed_client(a)] + [a for a in bad if N.is_allowed_client(a)]))
+
+    # CC2 B101: the server refuses a network caller with 403 and serves ingress
+    def req(remote):
+        tr = mock.Mock()
+        tr.get_extra_info.side_effect = lambda k, d=None: (remote, 40000) if k == "peername" else d
+        return make_mocked_request("GET", "/api/cameras", transport=tr)
+    async def handler(_r):
+        return web.Response(text="served")
+    cd._REFUSED_LOGGED.clear()
+    r_net = await cd._ingress_only(req("10.0.0.9"), handler)
+    r_ing = await cd._ingress_only(req("172.30.32.2"), handler)
+    r_lo = await cd._ingress_only(req("127.0.0.1"), handler)
+    check("CC2 B101 a device on the network gets 403; ingress and the Pi are served",
+          r_net.status == 403 and r_ing.text == "served" and r_lo.text == "served",
+          f"{r_net.status} {r_ing.status} {r_lo.status}")
+
+    # CC3 B101: one log line an hour for each refused address, not one per request
+    with mock.patch.object(cd.log, "warning") as warn:
+        cd._REFUSED_LOGGED.clear()
+        for _ in range(5):
+            await cd._ingress_only(req("10.0.0.9"), handler)
+        await cd._ingress_only(req("10.0.0.10"), handler)
+    check("CC3 B101 refused requests are logged once an hour for each address",
+          warn.call_count == 2, str(warn.call_count))
+
+    # CC4 B101: the check is on the app
+    app = cd.make_app()
+    check("CC4 B101 the web server runs every request through the check",
+          cd._ingress_only in app.middlewares)
+
+    # CC5 B91: the recording stream waits at most 1 min ...
+    src = Path(M.__file__).read_text(encoding="utf-8")
+    check("CC5 B91 the recording stream's retry wait is capped at 1 min",
+          M.MOTION_BUF_RETRY_MAX_S == 60.0
+          and "delay = min(delay * 2, MOTION_BUF_RETRY_MAX_S)" in src
+          and "await _buffer_retry_wait(ms, delay)" in src)
+
+    # CC6 B91: ... and tries again early once live detection is back
+    keep = M.MOTION_PIPE_RETRY_S
+    try:
+        M.MOTION_PIPE_RETRY_S = 0.05
+        t0 = time.monotonic()
+        await M._buffer_retry_wait({"detector_live": True}, 60.0)
+        early = time.monotonic() - t0
+        t0 = time.monotonic()
+        await M._buffer_retry_wait({"detector_live": False}, 0.3)
+        full = time.monotonic() - t0
+    finally:
+        M.MOTION_PIPE_RETRY_S = keep
+    check("CC6 B91 with detection back the wait ends early; without it, the full wait",
+          early < 2.5 and 0.25 <= full < 1.5, f"early {early:.2f} s, full {full:.2f} s")
+
+
 async def test_431():
     print("\n[BB] 4.3.1 B97 login check, B98 card pictures, B99 mDNS, B100 frame rate and RTSP walk")
     loop = asyncio.get_running_loop()
@@ -7557,6 +7622,7 @@ async def main():
     await test_420()
     await test_b96_c37()
     await test_431()
+    await test_432()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
