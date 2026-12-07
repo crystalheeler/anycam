@@ -7359,6 +7359,219 @@ async def test_b96_c37():
 
 
 
+async def test_440():
+    print("\n[DD] 4.4.0 D10/D11 Home Assistant entities, B59")
+    from unittest import mock
+    from aiohttp.test_utils import TestClient, TestServer
+    import shutil as _sh
+    HA = sys.modules["anycam_ha"]
+    M = sys.modules["anycam_motion"]
+    G = sys.modules["anycam_go2rtc"]
+    ROOT = Path(__file__).resolve().parent.parent
+    keep_cams = dict(cd.CAMERAS)
+    keep_ha = {k: (set(v) if isinstance(v, set) else v) for k, v in HA._HA.items()}
+    keep_snap = dict(cd._SNAP)
+    try:
+        # DD1 the entity key: MAC and channel, never the name or the address alone
+        a = {"id": "10.0.0.5_554", "mac_addr": "AA-BB-CC-DD-EE-01", "channel": 3, "name": "Porch"}
+        b = dict(a, id="10.0.0.9_554", name="Back door")
+        c = {"id": "10.0.0.7_onvif", "name": "No MAC"}
+        check("DD1 D10 the entity key is the MAC and channel; it survives a new address and a rename",
+              HA.ha_key(a) == "aabbccddee01-ch3" == HA.ha_key(b)
+              and HA.ha_key({"mac_addr": "aa:bb:cc:dd:ee:02"}) == "aabbccddee02"
+              and HA.ha_key(c) == "id-10-0-0-7-onvif", str([HA.ha_key(a), HA.ha_key(c)]))
+
+        # DD2 the integration copy: new, current, updated; only custom_components/anycam
+        src = ROOT / "ha_integration" / "anycam"
+        ha_dir = SCRATCH / "ha-config"
+        _sh.rmtree(ha_dir, ignore_errors=True)
+        (ha_dir / "custom_components" / "other").mkdir(parents=True)
+        (ha_dir / "custom_components" / "other" / "keep.txt").write_text("x")
+        r1 = HA.install_integration(src, ha_dir)
+        r2 = HA.install_integration(src, ha_dir)
+        src2 = SCRATCH / "ha-src" / "anycam"
+        _sh.rmtree(src2.parent, ignore_errors=True)
+        _sh.copytree(src, src2)
+        man = json.loads((src2 / "manifest.json").read_text())
+        man["version"] = "9.9.9"
+        (src2 / "manifest.json").write_text(json.dumps(man))
+        r3 = HA.install_integration(src2, ha_dir)
+        r4 = HA.install_integration(src, SCRATCH / "no-such-ha")
+        check("DD2 D10 the integration is copied when new or changed, never otherwise; other folders untouched",
+              (r1, r2, r3, r4) == ("new", "current", "updated", "none")
+              and HA.manifest_version(ha_dir / "custom_components" / "anycam") == "9.9.9"
+              and (ha_dir / "custom_components" / "other" / "keep.txt").exists()
+              and not (ha_dir / "custom_components" / ".anycam-new").exists(), str((r1, r2, r3, r4)))
+        man0 = json.loads((src / "manifest.json").read_text())
+        const = (src / "const.py").read_text()
+        check("DD2 ... the manifest's version and const.VERSION agree",
+              f'VERSION = "{man0["version"]}"' in const, man0["version"])
+
+        # DD3 the token: made once, kept
+        HA.DATA_DIR = SCRATCH
+        (SCRATCH / HA.TOKEN_NAME).unlink(missing_ok=True)
+        t1 = HA.load_token()
+        t2 = HA.load_token()
+        check("DD3 D10 the integration's token is made once and kept in /data",
+              len(t1) >= 32 and t1 == t2 and (SCRATCH / "ha-token").read_text() == t1)
+
+        # the app: the HA routes behind B101's check
+        HA._HA.update(token=t1, bundled=man0["version"], installed="current", loaded=None,
+                      restart_needed=True, noticed=False, clients=set(), last=None, online={})
+        cd.CAMERAS.clear()
+        cd.CAMERAS["c1"] = {"id": "c1", "ip": "10.0.0.5", "name": "Porch", "status": "ready",
+                            "mac_addr": "aa:bb:cc:dd:ee:01", "stream_url": "rtsp://u:p@10.0.0.5:554/main"}
+        cd.CAMERAS["c2"] = {"id": "c2", "ip": "10.0.0.6", "name": "Garage", "status": "needs_credentials",
+                            "stream_url": "rtsp://10.0.0.6:554/main"}
+        # Not make_app: its shutdown hook would stop go2rtc for the later tests
+        app = web.Application(middlewares=[cd._ingress_only])
+        HA.add_routes(app)
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        auth = {"Authorization": f"Bearer {t1}", HA.INTEGRATION_HEADER: man0["version"]}
+        try:
+            # DD4 the token is needed; the state lists the cards as they are
+            r0 = await client.get("/api/ha/state")
+            rb = await client.get("/api/ha/state", headers={"Authorization": "Bearer wrong"})
+            dismissed = []
+            async def fake_api(method, path, payload=None):
+                dismissed.append(path)
+            with mock.patch.object(M, "_ha_api", fake_api):
+                r = await client.get("/api/ha/state", headers=auth)
+                body = await r.json()
+                await asyncio.sleep(0)
+            names = [c["name"] for c in body["cameras"]]
+            c2 = next(c for c in body["cameras"] if c["id"] == "c2")
+            check("DD4 D10 /api/ha needs the token; the state lists every card with its name and login",
+                  r0.status == 401 and rb.status == 401 and r.status == 200
+                  and sorted(names) == ["Garage", "Porch"] and c2["logged_in"] is False
+                  and body["ingress_path"] == cd.INGRESS_PATH, f"{r0.status} {rb.status} {names}")
+            check("DD4 ... the running integration ends the restart notice",
+                  HA._HA["restart_needed"] is False and HA._HA["loaded"] == man0["version"]
+                  and "services/persistent_notification/dismiss" in dismissed, str(dismissed))
+
+            # DD5 snapshots: the login picture without a login; a fresh card picture with one
+            r = await client.get("/api/ha/snapshot/c2", headers=auth)
+            ph = await r.read()
+            cd._SNAP["c1"] = {"frame": b"\xff\xd8JPEGDATA", "frame_time": time.monotonic()}
+            r = await client.get("/api/ha/snapshot/c1", headers=auth)
+            fresh = await r.read()
+            check("DD5 D10 a camera with no login gives the login picture; a logged-in one its card picture",
+                  ph[:2] == b"\xff\xd8" and len(ph) > 1000 and fresh == b"\xff\xd8JPEGDATA")
+
+            # DD6 the stream: AnyCam's relay only, never the camera itself
+            relayed = f"rtsp://anycam:pw@{G.GO2RTC_API_HOST}:{G.GO2RTC_RTSP_PORT}/c1"
+            async def relay_ok(cid, url):
+                return relayed
+            async def relay_direct(cid, url):
+                return url
+            with mock.patch.object(G, "_go2rtc_relay", relay_ok):
+                s1 = await (await client.get("/api/ha/stream/c1", headers=auth)).json()
+                s2 = await (await client.get("/api/ha/stream/c2", headers=auth)).json()
+            with mock.patch.object(G, "_go2rtc_relay", relay_direct):
+                s3 = await (await client.get("/api/ha/stream/c1", headers=auth)).json()
+            check("DD6 D10 the stream is AnyCam's go2rtc relay; no login or no relay gives none",
+                  s1["url"] == relayed and s2["url"] is None and s3["url"] is None, str((s1, s2, s3)))
+
+            # DD7 a rename in Home Assistant renames the card; the switch arms the camera
+            saved = []
+            with mock.patch.object(HA, "save_cameras", lambda: saved.append(1)):
+                r = await client.post("/api/ha/rename/c1", json={"name": "Front porch"}, headers=auth)
+            armed = []
+            async def fake_arm(cid, want):
+                armed.append((cid, want))
+                return want
+            with mock.patch.object(M, "set_armed", fake_arm):
+                ra = await client.post("/api/ha/arm/c1", json={"enabled": True}, headers=auth)
+            check("DD7 D10/D11 a rename in Home Assistant renames the card and saves it; the switch arms it",
+                  r.status == 200 and cd.CAMERAS["c1"]["name"] == "Front porch" and saved
+                  and ra.status == 200 and armed == [("c1", True)], str((r.status, armed)))
+
+            # DD8 the WebSocket: the state first, then events with the clip's media address
+            ws = await client.ws_connect("/api/ha/ws", headers=auth)
+            first = await ws.receive_json(timeout=5)
+            HA.ha_event("c1", "motion_started", {"zone": "Driveway"})
+            ev1 = await ws.receive_json(timeout=5)
+            HA.ha_event("c1", "recording_saved", {"files": [Path("/media/anycam/Porch/Porch-20261206-101500.mp4")]})
+            ev2 = await ws.receive_json(timeout=5)
+            await ws.close()
+            check("DD8 D11 the integration gets the state, then motion_started and recording_saved",
+                  first["type"] == "state" and ev1["event"] == "motion_started"
+                  and ev1["data"] == {"zone": "Driveway"} and ev1["key"] == "aabbccddee01"
+                  and ev2["data"]["media_content_id"]
+                  == "media-source://media_source/local/anycam/Porch/Porch-20261206-101500.mp4",
+                  str((first.get("type"), ev1, ev2)))
+
+            # DD9 the page's restart bar: no restart without the user's press, and none when not needed
+            HA._HA["restart_needed"] = False
+            st = await (await client.get("/api/ha-status")).json()
+            r409 = await client.post("/api/ha-restart")
+            HA._HA["restart_needed"] = True
+            calls = []
+            async def fake_api2(method, path, payload=None):
+                calls.append(path)
+            with mock.patch.object(M, "_ha_api", fake_api2):
+                rr = await client.post("/api/ha-restart")
+            check("DD9 D10 the Restart button restarts Home Assistant only when a restart is needed",
+                  st["restart_needed"] is False and r409.status == 409 and rr.status == 200
+                  and calls == ["services/homeassistant/restart"], str(calls))
+        finally:
+            await client.close()
+
+        # DD10 motion, recording, zones and online for the sensors
+        now = time.monotonic()
+        cd._SNAP.pop("c1", None)
+        M._MOTION["c1"] = {"enabled": True, "recording": True, "last_motion": now,
+                           "rec_zone_list": ["Driveway"], "detector_live": True}
+        v = HA.camera_view(cd.CAMERAS["c1"], now)
+        M._MOTION["c1"] = {"enabled": True, "recording": False, "last_motion": now - 60}
+        v2 = HA.camera_view(cd.CAMERAS["c1"], now)
+        M._MOTION.pop("c1", None)
+        v3 = HA.camera_view(cd.CAMERAS["c1"], now)
+        check("DD10 D11 motion, recording and the active zone; online true, false or unknown",
+              v["motion"] and v["recording"] and v["zones_active"] == ["Driveway"] and v["online"] is True
+              and not v2["motion"] and v2["online"] is False and v3["online"] is None and not v3["armed"],
+              str((v, v2, v3)))
+
+        # DD11 camera_offline fires once when a camera drops
+        sent = []
+        with mock.patch.object(HA, "ha_event", lambda cid, kind, data=None: sent.append((cid, kind))):
+            HA._HA["online"] = {}
+            HA._offline_events({"cameras": [{"id": "c1", "online": True}]})
+            HA._offline_events({"cameras": [{"id": "c1", "online": False}]})
+            HA._offline_events({"cameras": [{"id": "c1", "online": False}]})
+        check("DD11 D11 camera_offline fires once when the camera drops", sent == [("c1", "camera_offline")],
+              str(sent))
+
+        # DD12 the motion code sends the events (NEEDS) and the page button shares set_armed
+        msrc = Path(M.__file__).read_text(encoding="utf-8")
+        check("DD12 D11 recordings send motion_started and recording_saved; one arming path",
+              "'ha_event'," in msrc and 'ha_event(camera_id, "motion_started"' in msrc
+              and 'ha_event(camera_id, "recording_saved"' in msrc
+              and "enabled = await set_armed(camera_id" in msrc)
+
+        # DD13 the add-on's config: Home Assistant's folder, discovery; the package carries the integration
+        cfg = (ROOT / "config.yaml").read_text(encoding="utf-8")
+        dock = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        pkg = (ROOT / "package_release.py").read_text(encoding="utf-8")
+        check("DD13 D10 config.yaml maps Home Assistant's folder and lists the anycam discovery; "
+              "the image and the package carry the integration",
+              "type: homeassistant_config" in cfg and "discovery:\n  - anycam" in cfg
+              and "COPY ha_integration/anycam /ha_integration/anycam" in dock
+              and '"ha_integration" / "anycam"' in pkg)
+
+        # DD14 B59: the long timeout is on the Reolink Home Hub / NVR entry
+        hub = next(b for b in cd.CAMERA_DB if b["name"] == "Reolink NVR / Home Hub")
+        check("DD14 B59 Reolink battery cameras behind a Home Hub or NVR get the long RTSP timeout",
+              hub.get("throttle_type") == "session_time_cap")
+    finally:
+        cd.CAMERAS.clear()
+        cd.CAMERAS.update(keep_cams)
+        HA._HA.update(keep_ha)
+        cd._SNAP.clear()
+        cd._SNAP.update(keep_snap)
+
+
 async def test_432():
     print("\n[CC] 4.3.2 B101 ingress only, B91 recording stream retry")
     from unittest import mock
@@ -7623,6 +7836,7 @@ async def main():
     await test_b96_c37()
     await test_431()
     await test_432()
+    await test_440()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 

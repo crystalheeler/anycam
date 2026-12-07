@@ -1,9 +1,10 @@
-"""Run every AnyCam test: the server checks, then the page checks.
+"""Run every AnyCam test: names, the server checks, the page checks, the integration.
 
     python tests/run_tests.py
 
-The page checks need Node.js. The page's script is taken from the real
-page, as build_html() in anycam_page.py builds it. Exit code 0 = all passed.
+The page checks need Node.js. The page's script is taken from the real page, as
+build_html() in anycam_page.py builds it. The integration checks (F12, 4.4.0) need
+WSL with Home Assistant's test helpers in ~/anycam-ha-test/.venv314 (tests/ha/README.md). Exit code 0 = all passed.
 The release gate (verify_release.py, gate 8) runs this file.
 """
 import importlib.util
@@ -76,7 +77,38 @@ def run_names() -> bool:
     return r.returncode == 0
 
 
+WSL_DISTRO = os.environ.get("ANYCAM_WSL_DISTRO", "Ubuntu-22.04")
+
+
+def _wsl_path(p: Path) -> str:
+    drive, rest = p.drive.rstrip(":").lower(), p.as_posix().split(":", 1)[1]
+    return f"/mnt/{drive}{rest}"
+
+
+def run_ha() -> bool:
+    """F12 (4.4.0): the integration in a real Home Assistant, in WSL (Home Assistant needs Linux)."""
+    print("== Home Assistant integration (tests/ha, WSL)", flush=True)
+    wsl = shutil.which("wsl.exe") or shutil.which("wsl")
+    if os.name == "nt" and not wsl:
+        print("  FAIL  WSL is not installed; the integration checks cannot run")
+        return False
+    script, repo = HERE / "ha" / "run-ha-tests.sh", REPO
+    if os.name == "nt":
+        cmd = [wsl, "-d", WSL_DISTRO, "--", "bash", _wsl_path(script), _wsl_path(repo)]
+    else:
+        cmd = ["bash", str(script), str(repo)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env={**os.environ, "MSYS_NO_PATHCONV": "1"}, timeout=900)
+    out = (r.stdout + r.stderr).replace("\r", "")
+    for line in _tail(out, r"^Home Assistant \d|FAILED|passed|failed|Error:|Detected that"):
+        print("  " + line.strip())
+    if "Detected that" in out:
+        print("  FAIL  Home Assistant reports deprecated calls in the integration")
+        return False
+    return r.returncode == 0
+
+
 if __name__ == "__main__":
-    results = [run_names(), run_server(), run_page()]
+    results = [run_names(), run_server(), run_page(), run_ha()]
     print("ALL TESTS PASSED" if all(results) else "TESTS FAILED")
     sys.exit(0 if all(results) else 1)

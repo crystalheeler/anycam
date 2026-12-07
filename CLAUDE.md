@@ -22,7 +22,9 @@ cameras, since 3.8.1; also run by go2rtc as a source command),
 `anycam_backup.py` (copies of the motion and zone settings, since 3.8.3),
 `anycam_net.py` (the add-on's own network addresses for go2rtc, since 4.2.0),
 `anycam_disk.py` (the storage warning, and Overwrite or Stop at the full
-limit, since 4.3.0),
+limit, since 4.3.0), `anycam_ha.py` (the Home Assistant integration's
+add-on side, since 4.4.0; the integration itself is in
+`ha_integration/anycam`, copied into Home Assistant at start),
 `anycam_host.py` (the link between them). A new file must be
 added to `anycam_modules.py` and to the Dockerfile's COPY lines; the release
 gate checks both. Package with `python package_release.py`.
@@ -266,9 +268,10 @@ Structure:
    pip wheels, go2rtc digests, base image platforms (2.6.6; needs internet
    access, and fails without it)
 8. The tests in `tests/` all pass (3.0.0-rc1.0; `python
-   tests/run_tests.py`; needs Node.js for the page checks). They include
-   an undefined-name check, which catches a function that was moved or
-   deleted while something still uses it
+   tests/run_tests.py`; needs Node.js for the page checks, and since 4.4.0
+   WSL for the Home Assistant integration checks, `tests/ha/README.md`).
+   They include an undefined-name check, which catches a function that was
+   moved or deleted while something still uses it
 
 ---
 
