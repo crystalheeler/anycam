@@ -461,6 +461,38 @@ def header_problems(plan: dict, today: datetime.date) -> list[str]:
     return problems
 
 
+# 2026-12-06 (CrystalHeeler): the tickets grew long again (D10's solutions reached 361
+# words, B62's problem 558) after the 2026-10-24 rule said only "short". The limits are
+# now numbers, and the page is not written while any text is over them. Detail goes in
+# docs/Plan-Ticket-Details.md under the ticket's ID (CLAUDE.md rule 12).
+WORD_LIMITS = {"item": 12, "found": 14, "why": 35, "next": 35}
+FIELD_NAMES = {"item": "Item", "found": "Discovered", "why": "Problem", "next": "Solution(s)"}
+HEADER_WORD_LIMIT = 40
+NEXT_UP_WORD_LIMIT = 25
+
+
+def words(text: str) -> int:
+    """Words in a cell; the " • " bullet marks do not count."""
+    return len([w for w in text.split() if w != "•"])
+
+
+def length_problems(plan: dict) -> list[str]:
+    problems = []
+    if words(plan.get("compiled", "")) > HEADER_WORD_LIMIT:
+        problems.append(f"the **Compiled:** header has {words(plan['compiled'])} words "
+                        f"(limit {HEADER_WORD_LIMIT})")
+    for n, entry in enumerate(plan.get("order", [])):
+        if words(entry) > NEXT_UP_WORD_LIMIT:
+            problems.append(f"Next up item {n} has {words(entry)} words (limit {NEXT_UP_WORD_LIMIT})")
+    for group in plan["groups"]:
+        for it in group["items"]:
+            for key, limit in WORD_LIMITS.items():
+                if words(it[key]) > limit:
+                    problems.append(f"{it['id']} {FIELD_NAMES[key]} has {words(it[key])} words "
+                                    f"(limit {limit}); move the detail to docs/Plan-Ticket-Details.md")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT)
@@ -470,7 +502,7 @@ def main() -> int:
     except PlanError as ex:
         print(f"BUILD_PLAN.md: {ex}", file=sys.stderr)
         return 1
-    problems = header_problems(plan, datetime.date.today())
+    problems = header_problems(plan, datetime.date.today()) + length_problems(plan)
     print(f"Header:  {plan.get('compiled', '(none)')}")
     print(f"Panel:   {plan.get('order_title', '(none)')}")
     if problems:

@@ -213,6 +213,21 @@ release up to 3.8.0-rc2. From 3.8.0-rc3 to 4.1.2 the notes were copied
 from the changelog alone, and the section was lost. It was added back to
 4.1.0, 4.1.1 and 4.1.2 on 2026-10-28.
 
+## 12. Build plan tickets are short summaries
+
+Each open ticket in `docs/BUILD_PLAN.md` is a summary, in the shape
+Discovered / Problem / Solution(s), easiest solution first. Word limits:
+Item 12, Discovered 14, Problem 35, Solution(s) 35; the **Compiled:**
+header 40; each Next up item 25. `docs/render_build_plan.py` refuses to
+write the page while any text is over a limit. Evidence, log measurements,
+research and design detail go in `docs/Plan-Ticket-Details.md`, under the
+ticket's ID. When a ticket gains a finding, change the summary; do not
+append to it.
+
+**Why (CrystalHeeler, 2026-10-24 and 2026-12-06):** the tickets were trimmed
+on 2026-10-24, then grew again because the rule said only "short" and
+nothing checked it. On 2026-12-06 one Problem cell held 558 words.
+
 ---
 
 ## Coding standards
