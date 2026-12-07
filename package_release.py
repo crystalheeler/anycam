@@ -17,7 +17,11 @@ ROOT = pathlib.Path(__file__).resolve().parent
 TOP = "anycam"      # CLAUDE.md rule 3: fixed, no version
 FILES = ["run.sh", *MODULES, "Dockerfile", "CHANGELOG.md", "config.yaml",
          "verify_release.py", "anycam_modules.py", "translations/en.yaml",
-         "www/video-rtc.js", "www/hls.min.js", "www/hls-js-LICENSE.txt"]
+         "www/video-rtc.js", "www/hls.min.js", "www/hls-js-LICENSE.txt",
+         # 4.4.0 (D10, D11): the Home Assistant integration
+         *sorted(p.relative_to(ROOT).as_posix()
+                 for p in (ROOT / "ha_integration" / "anycam").rglob("*")
+                 if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")]
 
 
 def main() -> int:

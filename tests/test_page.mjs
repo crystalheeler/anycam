@@ -1336,5 +1336,30 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
       page.includes('{iceServers: []}') && page.includes("s.src = BASE + '/static/hls.min.js';")
       && !page.includes('stun:') && !page.includes('jsdelivr'));
 
+// 4.4.0 (D10): ?embed=<id> shows one card alone, also after its login changes the id
+{
+  const grab2 = name => {
+    const i = page.indexOf('function ' + name + '(');
+    let depth = 0, j = page.indexOf('{', i);
+    for (let k = j; k < page.length; k++) {
+      if (page[k] === '{') depth++;
+      else if (page[k] === '}' && --depth === 0) return page.slice(i, k + 1);
+    }
+  };
+  vm.runInThisContext("var EMBED_ID = 'c2', _embedMatch = null;\n" + grab2('embedFilter')
+                      + '\nglobalThis.__embed = embedFilter;');
+  const list = [{id: 'c1', ip: '10.0.0.5'}, {id: 'c2', ip: '10.0.0.6', channel: 2}, {id: 'c3', ip: '10.0.0.6', channel: 3}];
+  const first = globalThis.__embed(list).map(c => c.id).join(',');
+  const after = globalThis.__embed([{id: 'c1', ip: '10.0.0.5'}, {id: '10.0.0.6_onvif_tok', ip: '10.0.0.6', channel: 2}])
+                  .map(c => c.id).join(',');
+  check('D10 the embedded page shows only its camera, also after a login gives it a new id',
+        first === 'c2' && after === '10.0.0.6_onvif_tok', first + ' / ' + after);
+  vm.runInThisContext("EMBED_ID = '';");
+  check('D10 ... without embed every card shows', globalThis.__embed(list).length === 3);
+  check('D10 the Restart bar asks first and restarts only on the button',
+        page.includes("confirm('Restart Home Assistant now?") && page.includes("fetch(BASE + '/api/ha-restart', {method: 'POST'})")
+        && page.includes("document.getElementById('ha-restart-bar').style.display = d.restart_needed ? '' : 'none'"));
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

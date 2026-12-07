@@ -1,17 +1,17 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 6 December 2026. Store version: 4.3.2 (B101, B91; released 6 Dec). Building 4.4.0: D10, D11, F12, B59. Waiting on CrystalHeeler: the field test and the B62 phone check.
+**Compiled:** Updated 6 December 2026. Store version: 4.4.0 (D10, D11, F12, B59; released 6 Dec), after 4.3.2 (B101, B91). Waiting on CrystalHeeler: the field test and the B62 phone check.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
 
 ---
 
-## Next up: 4.4.0 build, then the field test
+## Next up: field test of 4.3.2 and 4.4.0
 
-0. **Published 6 Dec 2026:** 4.3.2 (B101, B91), after 4.3.1 (B97-B100).
-1. **4.4.0 (in progress, ordered 6 Dec):** D10, D11, F12, B59; build, push and publish.
-2. **Field test (CrystalHeeler):** Microseven login on a new install, smooth still pictures; AnyCam opens through Home Assistant only. Send the log.
+0. **Published 6 Dec 2026:** 4.3.2 (B101, B91) and 4.4.0 (D10, D11, F12, B59).
+1. **Field test (CrystalHeeler):** update; restart Home Assistant from AnyCam's bar; check the cameras, the AnyCam card and a rename. Send AnyCam's log.
+2. **Also check:** Microseven login on a new install, smooth still pictures; AnyCam opens through Home Assistant only.
 3. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
 4. **D9:** approved 2 Nov, not scheduled.
 5. **Waiting on CrystalHeeler:** zones clear of the street (B88); B86, B76, B77, B33, C23, F11.
@@ -49,7 +49,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 | B77 | You | **Light changes are still recorded** | Discovered 24 Oct 2026 in 3.8.3 running on Test System B | The day-to-night switch still starts a recording. The cause was B73, since fixed. | CrystalHeeler checks a day-to-night switch. |
 | B33 | You | **One Amcrest camera gets two cards** | Discovered 06 Oct 2026 in 3.7.0 running on Test System C | The scan made one card for port 554 and one for port 37777. Both play the same stream. | • Rescan Test System C: 3.8.0 may already fix it. • If not, CrystalHeeler finds the cause before any change. |
 | B57 | Later | **An ONVIF NVR becomes one card** | Discovered 09 Oct 2026 in 3.7.5-rc2.0 from the code | AnyCam keeps one ONVIF profile per resolution and codec, so an NVR with 4 cameras of one size gives 1 card. No test device. | Give each ONVIF video source its own card. |
-| B59 | Later | **Reolink battery cameras behind a hub time out** | Discovered 09 Oct 2026 in 3.7.5-rc2.0 by research | These cameras need about 20 s to wake and stop after 5 min. AnyCam's timeout is too short, and its long timeout sits on the wrong brand entry. | • Move the long timeout to the hub and NVR entry. • Reconnect after the 5-min cap. |
+| B59 | Later | **Reolink battery cameras behind a hub stop after 5 min** | Discovered 09 Oct 2026 in 3.7.5-rc2.0 by research | The preview stops after 5 minutes. The long wake-up timeout is fixed (4.4.0); cards and Enhanced View do not reconnect yet. No test device. | Reconnect after the 5-min cap in cards and Enhanced View. |
 | B56 | Later | **Streams and servers the scan does not know** | Discovered 09 Oct 2026 in 3.7.5-rc2.0 by research | • Reolink's HTTP-FLV streams are not offered. • Synology Surveillance Station's paths are missing. • A second camera server on the Pi (rpos) is skipped. | • Add a Synology brand entry. • A scan exception for rpos. • Offer Reolink HTTP-FLV. |
 | B95 | Later | **go2rtc hides the add-on's 172.16/12 address** | Discovered 31 Oct 2026 in 4.2.0 running on Test System A | go2rtc drops every 172.16/12 address from its offer. A VPN on the Pi with such an address then gets no direct video. No such VPN runs on the Pis now. | Give go2rtc each such address as a fixed candidate. |
 ## C. Video and recording
@@ -64,9 +64,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| D11 | Ready | **AnyCam's detections and controls as entities** | Requested 6 Dec 2026 in 4.3.1 by CrystalHeeler | Automations start from states and events, which a camera entity does not give. Needs D10. | • Motion sensors per camera and per zone. • Events: motion, recording saved, camera offline. • Switches for motion detection and recording. • Health sensors. • Recordings in the Media panel. |
 | D12 | Later | **Open or closed zones (shelved)** | Requested 6 Dec 2026 in 4.3.1 by CrystalHeeler | Motion cannot tell that a door is open now. | • No AnyCam work: Home Assistant's AI Task on a snapshot. • Local: compare a zone with saved open and closed pictures. |
-| D10 | Ready | **AnyCam's cameras as Home Assistant camera entities** | Requested 6 Dec 2026 in 4.3.1 by CrystalHeeler | Dashboards cannot use AnyCam's feeds, and a second connection is too many for the Microseven. Rules: no setup, no second login, entities match AnyCam's cards. | • AnyCam installs its own integration, with one Restart notice. • One camera entity per card, fed by AnyCam's relay. • No login: AnyCam's login prompt in an AnyCam dashboard card. • Names sync both ways. |
 | D9 | Later | **Anona HM1010: live picture through Anona's cloud** | Requested 2 Nov 2026 in 4.2.0 by CrystalHeeler | The camera has no local video. After setup, control and video start only through the Anona cloud. | • Approved exception to the no-cloud rule, for Anona cards only. • The card asks for the Anona sign-in and plays through the Anona engine. • Detection: 70mai MAC prefix plus port 1911. |
 ## E. Code health
 
@@ -77,7 +75,6 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| F12 | Ready | **Test the Home Assistant integration** | Discovered 6 Dec 2026 in 4.3.1 from the D10 design | The release checks cannot load D10's integration in Home Assistant, which does not run on Windows. | • Run Home Assistant's test helpers in WSL against a fake AnyCam. • Add them to the release gate. |
 | F11 | Discuss | **Home Assistant cannot update one rc to the next** | Discovered 25 Oct 2026 in 3.9.0-rc2.0 on a store install | Home Assistant cannot read "rc2.0", so it greys the Update button between two rc builds. The Supervisor command still updates. | • Now: update with the Supervisor command. • Or change the rc format to "rcN" (CrystalHeeler's decision). • A release-gate check of Home Assistant's version order. |
 ---
 
@@ -85,6 +82,10 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| AnyCam's cameras as Home Assistant camera entities (D10) | This plan, D10 | 4.4.0 (published 2026-12-06): integration installed and announced by AnyCam; a Restart bar; relay stream; login card; names both ways. Tests DD1-DD9, F12 |
+| Detections and controls as entities (D11) | This plan, D11 | 4.4.0 (published 2026-12-06): motion, zone, recording, online, logged-in sensors; Record switch; events. Tests DD10-DD12, F12 |
+| Test the Home Assistant integration (F12) | This plan, F12 | 4.4.0 (published 2026-12-06): tests/ha in WSL, in gate 8; 13 checks on Home Assistant 2026.10.4 and 2026.2.3 |
+| Reolink long timeout on the wrong entry (B59, first part) | This plan, B59 | 4.4.0 (published 2026-12-06): session_time_cap on the Home Hub / NVR entry. Test DD14 |
 | AnyCam's page was open to the whole network (B101) | This plan, B101 | 4.3.2 (published 2026-12-06): only Home Assistant's ingress and the Pi itself are served; others get 403. Tests CC1-CC4 |
 | A recording stream stayed off for minutes after a DVR outage (B91) | This plan, B91 | 4.3.2 (published 2026-12-06): the wait is capped at 1 min, and ends after 10 s once detection is back. Tests CC5-CC6 |
 | The Microseven's card did not play live after its first login (B97) | This plan, B97 | 4.3.1 (published 2026-12-06): LOGIN_CHECKS marks a camera during the codec check after an ONVIF login; /api/go2rtc/card answers wait_ms 3000 and the card shows the check, with no still pictures and no failure report. No answer from go2rtc (no remote description) is "the camera did not answer", with its own advice, and the card tries live again after 1 min by a timer. Tests BB1-BB3, page checks B97. Not field-tested |
