@@ -7438,6 +7438,32 @@ async def test_441():
         HA._MADE.clear()
 
 
+async def test_443():
+    print("\n[FF] 4.4.3 B106 the Scans menu on a phone")
+    html = cd.build_html()
+    css = html.split("<style>", 1)[1].split("</style>", 1)[0]
+    phone = css.split("@media (max-width:600px){\n  #pscan-view", 1)
+    rules = phone[1].split("\n}\n", 1)[0] if len(phone) == 2 else ""
+    # FF1 the address stays whole; the host name gets the rest of the row
+    check("FF1 4.4.3 a host address does not wrap; its name wraps in its own column",
+          ".arp-ip{font-family:monospace;font-weight:600;color:var(--primary);white-space:nowrap;flex-shrink:0}" in css
+          and ".arp-host{color:var(--text-dim);flex:1;min-width:0;overflow-wrap:anywhere}" in css)
+    # FF2 the dash comes from the style, so a phone can drop it with the name on its own line
+    check("FF2 4.4.3 the dash before a host name is in the style, not the text",
+          '.arp-host::before{content:"\\2014\\00a0"}' in css
+          and '<span class="arp-host"> — ' not in html and '<span class="arp-host">\' + esc(h.hostname)' in html)
+    # FF3 on a phone: the name under the address, the buttons share the width, the rescan on its own row
+    check("FF3 4.4.3 on a phone the name sits under the address and the scan buttons fit the width",
+          ".arp-row{display:grid;grid-template-columns:auto 1fr" in rules
+          and ".pscan-actions{flex-direction:column;align-items:stretch}" in rules
+          and ".pscan-ctl .btn{flex:1 1 0;min-width:0;white-space:normal}" in rules
+          and ".pscan-rescan .btn{flex:1 1 11rem;min-width:0;white-space:normal}" in rules
+          and ".pscan-top input{min-width:0;max-width:none}" in rules, rules[:200])
+    # FF4 the example in the box fits a phone
+    check("FF4 4.4.3 the address box's example is short enough for a phone",
+          'placeholder="Or type an IP, e.g. 192.168.50.100"' in html)
+
+
 async def test_440():
     print("\n[DD] 4.4.0 D10/D11 Home Assistant entities, B59")
     from unittest import mock
@@ -7917,6 +7943,7 @@ async def main():
     await test_432()
     await test_440()
     await test_441()
+    await test_443()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
