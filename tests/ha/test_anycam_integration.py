@@ -103,9 +103,12 @@ class FakeAnyCam:
         self.port = site._server.sockets[0].getsockname()[1]
 
     async def stop(self):
+        if self.runner is None:         # already stopped by the test
+            return
         for ws in self.sockets:
             await ws.close()
         await self.runner.cleanup()
+        self.runner = None
 
     async def push(self, msg):
         for ws in list(self.sockets):
@@ -295,3 +298,146 @@ async def test_unload(hass: HomeAssistant, anycam) -> None:
     entry = await setup_entry(hass, anycam)
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+# ── 4.4.4: AnyCam uninstalled, the integration offers to remove itself ───────
+from types import SimpleNamespace
+
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
+
+ISSUE = "addon_removed"
+CLEANUP = "custom_components.anycam.cleanup"
+
+
+def issue(hass):
+    return ir.async_get(hass).async_get_issue(DOMAIN, ISSUE)
+
+
+def fake_folder(tmp_path: Path) -> Path:
+    """A stand-in for custom_components/anycam, so a test never deletes the real copy."""
+    folder = tmp_path / "custom_components" / "anycam"
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text("{}")
+    (tmp_path / "custom_components" / "other").mkdir()
+    return folder
+
+
+def unreachable_entry(hass) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN,
+                            data={"host": "127.0.0.1", "port": 9, "token": TOKEN})
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_uninstalled_anycam_raises_the_repair_issue(hass: HomeAssistant, socket_enabled) -> None:
+    entry = unreachable_entry(hass)
+    with patch(f"{CLEANUP}.addon_installed", return_value=False):
+        await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    found = issue(hass)
+    assert found is not None and found.is_fixable and found.severity is ir.IssueSeverity.WARNING
+
+
+@pytest.mark.parametrize("installed", [True, None])
+async def test_stopped_or_unknown_raises_no_issue(hass: HomeAssistant, socket_enabled, installed) -> None:
+    entry = unreachable_entry(hass)
+    with patch(f"{CLEANUP}.addon_installed", return_value=installed):
+        await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue(hass) is None
+
+
+async def test_connected_anycam_clears_the_issue(hass: HomeAssistant, anycam) -> None:
+    ir.async_create_issue(hass, DOMAIN, ISSUE, is_fixable=True,
+                          severity=ir.IssueSeverity.WARNING, translation_key=ISSUE)
+    await setup_entry(hass, anycam)
+    assert issue(hass) is None
+
+
+async def test_watch_finds_anycam_gone_while_running(hass: HomeAssistant, anycam) -> None:
+    with patch(f"{CLEANUP}.CHECK_EVERY_S", 0.05), \
+         patch(f"{CLEANUP}.addon_installed", return_value=False):
+        await setup_entry(hass, anycam)
+        assert issue(hass) is None              # connected: never asks
+        await anycam.stop()
+        assert await wait_for(hass, lambda: issue(hass) is not None)
+
+
+async def test_supervisor_list_decides(hass: HomeAssistant) -> None:
+    from custom_components.anycam import cleanup
+    assert cleanup.is_anycam_slug("2589d87f_camera_discovery")
+    assert cleanup.is_anycam_slug("local_camera_discovery")
+    assert not cleanup.is_anycam_slug("core_samba")
+    assert not cleanup.is_anycam_slug("x_camera_discovery_beta")
+
+    def client(slugs=None, fail=False):
+        async def listing():
+            if fail:
+                raise RuntimeError("no Supervisor")
+            return [SimpleNamespace(slug=s) for s in slugs]
+        return SimpleNamespace(addons=SimpleNamespace(list=listing))
+
+    async def ask(c, hassio=True):
+        with patch(f"{CLEANUP}._is_hassio", return_value=hassio), \
+             patch("homeassistant.components.hassio.get_supervisor_client", return_value=c):
+            return await cleanup.addon_installed(hass)
+
+    assert await ask(client(["core_samba", "2589d87f_camera_discovery"])) is True
+    assert await ask(client(["core_samba"])) is False
+    assert await ask(client(fail=True)) is None
+    assert await ask(client(["core_samba"]), hassio=False) is None
+
+
+async def start_fix(hass, hass_client):
+    assert await async_setup_component(hass, "repairs", {})
+    await hass.async_block_till_done()       # repairs finds anycam's repairs.py
+    client = await hass_client()
+    resp = await client.post("/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": ISSUE})
+    assert resp.status == 200, await resp.text()
+    data = await resp.json()
+    assert data["step_id"] == "confirm"
+    return client, data["flow_id"]
+
+
+async def test_fix_removes_entries_and_files(hass: HomeAssistant, hass_client, tmp_path, socket_enabled) -> None:
+    folder = fake_folder(tmp_path)
+    (folder.parent / ".anycam-new").mkdir()
+    entry = unreachable_entry(hass)
+    with patch(f"{CLEANUP}.FOLDER", folder), patch(f"{CLEANUP}.addon_installed", return_value=False), \
+         patch("custom_components.anycam.repairs.persistent_notification.async_create") as notice:
+        await hass.config_entries.async_setup(entry.entry_id)
+        assert issue(hass) is not None
+        client, flow_id = await start_fix(hass, hass_client)
+        resp = await client.post(f"/api/repairs/issues/fix/{flow_id}", json={})
+        assert (await resp.json())["type"] == "create_entry"
+        await hass.async_block_till_done()
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert not folder.exists() and not (folder.parent / ".anycam-new").exists()
+    assert (folder.parent / "other").is_dir()             # nothing else is touched
+    assert issue(hass) is None
+    notice.assert_called_once()
+    assert notice.call_args.kwargs["notification_id"] == "anycam_removed"
+
+
+async def test_fix_stops_when_anycam_is_back(hass: HomeAssistant, hass_client, tmp_path, socket_enabled) -> None:
+    folder = fake_folder(tmp_path)
+    entry = unreachable_entry(hass)
+    with patch(f"{CLEANUP}.FOLDER", folder), patch(f"{CLEANUP}.addon_installed", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)   # installed but stopped: retries
+        # the issue was raised earlier; AnyCam was installed again before the press
+        ir.async_create_issue(hass, DOMAIN, ISSUE, is_fixable=True,
+                              severity=ir.IssueSeverity.WARNING, translation_key=ISSUE)
+        client, flow_id = await start_fix(hass, hass_client)
+        resp = await client.post(f"/api/repairs/issues/fix/{flow_id}", json={})
+        data = await resp.json()
+    assert data["type"] == "abort" and data["reason"] == "addon_back"
+    assert folder.is_dir() and hass.config_entries.async_entries(DOMAIN) == [entry]
+
+
+async def test_remove_refuses_any_other_folder(hass: HomeAssistant, tmp_path) -> None:
+    from custom_components.anycam import cleanup
+    wrong = tmp_path / "config" / "anycam"
+    wrong.mkdir(parents=True)
+    assert await cleanup.async_remove_integration(hass, wrong) is False
+    assert wrong.is_dir()
