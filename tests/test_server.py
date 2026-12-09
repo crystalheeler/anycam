@@ -5086,7 +5086,8 @@ async def test_375_rc2():
     # the scan's host loop skips a known camera without probing it
     src = (Path(__file__).resolve().parent.parent / "anycam_scan.py").read_text(encoding="utf-8")
     check("AO4 B53: every scan pass checks for known and removed cameras before probing",
-          src.count("_scan_known_camera(ip, saved)") >= 2 and src.count("_scan_restore_removed(ip, saved)") >= 3)
+          src.count("_scan_known_camera(ip, saved)") >= 2 and src.count("_scan_restore_removed(ip, saved") >= 3
+          and src.count("_scan_restore_removed(ip, saved, _open_port_set(host))") == 2)
     check("AO4 ... the start-up check waits out the brand cooldown before its RTSP request",
           'f"verify {cam.get(\'name\', ip)}")' in src)
 
@@ -7462,6 +7463,32 @@ async def test_443():
     # FF4 the example in the box fits a phone
     check("FF4 4.4.3 the address box's example is short enough for a phone",
           'placeholder="Or type an IP, e.g. 192.168.50.100"' in html)
+
+    # FF5-FF8 B107: a removed card comes back only when the scan saw its port open
+    keep_removed = dict(cd.REMOVED_CAMERAS)
+    try:
+        cd.REMOVED_CAMERAS.clear()
+        oak = camera(id="10.0.0.73_8765", ip="10.0.0.73", port=8765, name="oak", status="needs_credentials")
+        app = camera(id="10.0.0.74_appliance", ip="10.0.0.74", port=None, name="cloud cam")
+        cd.REMOVED_CAMERAS.update({oak["id"]: oak, app["id"]: app})
+        pub = []
+        with _Swap(_publish_scan_card=lambda c: pub.append(c["id"]), save_removed=lambda: None):
+            closed = cd._scan_restore_removed("10.0.0.73", {}, {22, 8123})
+            opened = cd._scan_restore_removed("10.0.0.73", {}, {22, 8765})
+            onvif = cd._scan_restore_removed("10.0.0.73", {}, None)
+            appl = cd._scan_restore_removed("10.0.0.74", {}, {80})
+        check("FF5 4.4.3 B107 a live host with the card's port closed does not get the card back",
+              closed == [] and oak["id"] in cd.REMOVED_CAMERAS)
+        check("FF6 4.4.3 B107 the card comes back when its port is open",
+              [c["id"] for c in opened] == [oak["id"]])
+        check("FF7 4.4.3 B107 an ONVIF answer, or a card with no port, still gives the card back",
+              len(onvif) == 1 and len(appl) == 1 and pub == [oak["id"], oak["id"], app["id"]], str(pub))
+        check("FF8 4.4.3 B107 the open ports come from the scan's host entry",
+              cd._open_port_set({"open_ports": [{"port": 554}, {"port": "8765"}, {"x": 1}]}) == {554, 8765}
+              and cd._open_port_set({}) == set())
+    finally:
+        cd.REMOVED_CAMERAS.clear()
+        cd.REMOVED_CAMERAS.update(keep_removed)
 
 
 async def test_440():

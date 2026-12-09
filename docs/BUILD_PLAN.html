@@ -158,7 +158,7 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <p class="eyebrow">AnyCam · Home Assistant add-on</p>
 <h1>AnyCam Build Plan</h1>
 <p class="meta">the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.</p>
-<p class="meta"><span class="mono">Updated 9 December 2026. Store version: 4.4.2 (B105; released 8 Dec). B106 (Scans menu on a phone) is fixed in the source, for 4.4.3. B107 needs a decision. B104 waits on CrystalHeeler. · 20 open · 213 done</span></p>
+<p class="meta"><span class="mono">Updated 9 December 2026. Store version: 4.4.2 (B105; released 8 Dec). B106 (Scans menu on a phone) and B107 (removed cards) are fixed in the source, for 4.4.3. B104 waits on CrystalHeeler. · 20 open · 213 done</span></p>
 </header>
 <nav class="bars" aria-label="Open items per group">
 <a class="bar g-a" style="--n:0" href="#group-a" title="Field tests: 0 open"><b>A · 0</b><span>Field tests</span></a>
@@ -171,8 +171,8 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <div class="filters" role="group" aria-label="Filter by status">
 <button type="button" class="chip" data-filter="all" aria-pressed="true">All <span class="n">20</span></button>
 <button type="button" class="chip st-You" data-filter="You" aria-pressed="false"><span class="dot"></span>Waiting on you <span class="n">6</span></button>
-<button type="button" class="chip st-Discuss" data-filter="Discuss" aria-pressed="false"><span class="dot"></span>Discuss first <span class="n">5</span></button>
-<button type="button" class="chip st-Ready" data-filter="Ready" aria-pressed="false"><span class="dot"></span>Ready to build <span class="n">1</span></button>
+<button type="button" class="chip st-Discuss" data-filter="Discuss" aria-pressed="false"><span class="dot"></span>Discuss first <span class="n">4</span></button>
+<button type="button" class="chip st-Ready" data-filter="Ready" aria-pressed="false"><span class="dot"></span>Ready to build <span class="n">2</span></button>
 <button type="button" class="chip st-Later" data-filter="Later" aria-pressed="false"><span class="dot"></span>Later <span class="n">8</span></button>
 </div>
 <div class="top" data-all-only>
@@ -184,9 +184,9 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <li class="g-b"><span class="id">B33</span><span class="t"><a href="#B33">One Amcrest camera gets two cards</a></span><span class="x">Rescan Test System C: 3.8.0 may already fix it.; If not, CrystalHeeler finds the cause before any change.</span></li>
 <li class="g-c"><span class="id">C23</span><span class="t"><a href="#C23">Storage tab revamp</a></span><span class="x">CrystalHeeler sends the list.; A design talk before any code.</span></li>
 </ul></div>
-<div class="panel"><h2>Next up: 4.4.3 (B106), then the field test</h2><ol class="order">
+<div class="panel"><h2>Next up: 4.4.3 (B106, B107), then the field test</h2><ol class="order">
 <li><span><strong>Published 8 Dec 2026:</strong> 4.4.1 (B102, B103) and 4.4.2 (B105).</span></li>
-<li><span><strong>4.4.3 (B106):</strong> fixed in the source and tested; build on CrystalHeeler's order.</span></li>
+<li><span><strong>4.4.3 (B106, B107):</strong> fixed in the source and tested; build on CrystalHeeler's order.</span></li>
 <li><span><strong>B104 (CrystalHeeler):</strong> compare channel 8's main-stream settings in the DVR with channel 2's.</span></li>
 <li><span><strong>Field test (CrystalHeeler):</strong> still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.</span></li>
 <li><span><strong><a href="#B62">B62</a> check (CrystalHeeler):</strong> phone live view on Test System A, away from home. Then decide <a href="#C36">C36</a>.</span></li>
@@ -198,7 +198,7 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 </div></section>
 <section class="group g-b" id="group-b">
 <div class="ghead"><span class="gl">B</span><h2>Bugs</h2><span class="gcount">13 open</span></div><div class="cards">
-<article class="card" id="B107" data-status="Discuss"><div class="ctop"><span class="id">B107</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>A removed card returns when its service is gone</h3><p class="found">Discovered 9 Dec 2026 in 4.4.2 running on Test System A</p><dl><dt>Problem</dt><dd>A rescan gives back a removed card on any live host, unprobed (<a href="#B53">B53</a> design). The Pi always answers, so the stopped Oak-D add-on's old card returns every rescan.</dd><dt>Solution(s)</dt><dd><ul><li>Give a card back only if its port showed open in that scan; no extra traffic.</li><li>A Restore button instead.</li></ul></dd></dl></article>
+<article class="card" id="B107" data-status="Ready"><div class="ctop"><span class="id">B107</span><span class="pill st-Ready">Ready to build</span><span class="prio">Priority</span></div><h3>A removed card returns when its service is gone</h3><p class="found">Discovered 9 Dec 2026 in 4.4.2 running on Test System A</p><dl><dt>Problem</dt><dd>A rescan gave back a removed card on any live host, unprobed (<a href="#B53">B53</a>). The Pi always answers, so the stopped Oak-D add-on's old card returned every rescan.</dd><dt>Solution(s)</dt><dd>Fixed in the source for 4.4.3: a card comes back only if the scan saw its port open. Tests FF5 to FF8.</dd></dl></article>
 <article class="card" id="B106" data-status="Ready"><div class="ctop"><span class="id">B106</span><span class="pill st-Ready">Ready to build</span><span class="prio">Priority</span></div><h3>Scans menu is untidy on a phone</h3><p class="found">Discovered 9 Dec 2026 in 4.4.2 running on a phone</p><dl><dt>Problem</dt><dd>Host names wrapped with a stray dash, the address box's example was cut off, and the scan buttons and Rescan row did not line up.</dd><dt>Solution(s)</dt><dd>Fixed in the source for 4.4.3: phone layout for the host list and buttons. Checked at 360, 812 and 1366 px wide.</dd></dl></article>
 <article class="card" id="B104" data-status="You"><div class="ctop"><span class="id">B104</span><span class="pill st-You">Waiting on you</span><span class="prio">Priority</span></div><h3>DVR channels give Home Assistant no video at times</h3><p class="found">Discovered 8 Dec 2026 in 4.4.0 running on Test System B</p><dl><dt>Problem</dt><dd>Channel 8's 4K stream failed alone at 20:32; at 22:16 the DVR stopped answering on several channels, AnyCam's recordings too. Six 4K streams may be more than the DVR serves.</dd><dt>Solution(s)</dt><dd><ul><li>CrystalHeeler compares channel 8's settings with channel 2's.</li><li>Home Assistant could use the sub-stream for live video.</li></ul></dd></dl></article>
 <article class="card" id="B88" data-status="Discuss"><div class="ctop"><span class="id">B88</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>Driveway-left records cars on the street at night</h3><p class="found">Discovered 26 Oct 2026 in 4.1.0 running on Test System B</p><dl><dt>Problem</dt><dd>Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people.</dd><dt>Solution(s)</dt><dd><ul><li>CrystalHeeler redraws the zones clear of the street.</li><li>Later: a person and vehicle classifier per zone.</li></ul></dd></dl></article>
