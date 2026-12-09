@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 8 December 2026. Store version: 4.4.1 (B102, B103; released 8 Dec). B105 added (removed cameras on dashboards). B104 waits on CrystalHeeler.
+**Compiled:** Updated 8 December 2026. Store version: 4.4.1 (B102, B103; released 8 Dec). Built: 4.4.2 (B105), waiting for a push order. B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -10,7 +10,7 @@
 ## Next up: B105 choice, then the field test
 
 0. **Published 8 Dec 2026:** 4.4.1 (B102, B103), after 4.4.0 (D10, D11, F12, B59).
-1. **B105 (CrystalHeeler):** choose how removed cameras leave the dashboard.
+1. **4.4.2 built (B105):** waits for CrystalHeeler's push and publish order.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
 4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
@@ -42,8 +42,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| B105 | Discuss | **A removed camera leaves "Entity not found" on the dashboard** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Removing a card in AnyCam removes its entity; the AnyCam card on the dashboard then shows Home Assistant's warning box. | • The AnyCam card hides itself when its camera is gone, and shows a note in edit mode. • Or the integration also removes those cards from dashboards. |
-| B104 | You | **Driveway-left's 4K stream gives no video through go2rtc** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Channel 8's main stream times out in go2rtc, alone too; the other four DVR channels play. The card works on its sub-stream. | • CrystalHeeler compares channel 8's main-stream settings in the DVR with channel 2's. • Later: the camera entity falls back to the sub-stream. |
+| B104 | You | **DVR channels give Home Assistant no video at times** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Channel 8's 4K stream failed alone at 20:32; at 22:16 the DVR stopped answering on several channels, AnyCam's recordings too. Six 4K streams may be more than the DVR serves. | • CrystalHeeler compares channel 8's settings with channel 2's. • Home Assistant could use the sub-stream for live video. |
 | B88 | Discuss | **Driveway-left records cars on the street at night** | Discovered 26 Oct 2026 in 4.1.0 running on Test System B | Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people. | • CrystalHeeler redraws the zones clear of the street. • Later: a person and vehicle classifier per zone. |
 | B86 | Discuss | **Insects record the back yard at night** | Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B | Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones. | • CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only". • Later: minimum object size and tracking (C32). |
 | B62 | You | **Phone live view freezes on Test System A** | Discovered 15 Oct 2026 in 3.8.0 running on Test System A | Away from home, the phone's video lost up to 27% of its packets, because the site's router let ZeroTier only relay. Since about November the site has IPv6, and ZeroTier connects direct. | • CrystalHeeler checks live view on the phone away from home. • If it plays smoothly: close B62 and decide C36. |
@@ -84,6 +83,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| A removed camera left "Entity not found" on the dashboard (B105) | This plan, B105 | 4.4.2: the AnyCam card hides itself; a note in edit mode. Card tests 5/5 |
 | The Restart button turned AnyCam's icon red (B102) | This plan, B102 | 4.4.1 (published 2026-12-08): the dropped connection is expected; the icon counts the last hour. Tests EE1, EE4 |
 | Home Assistant showed "No picture right now" (B103) | This plan, B103 | 4.4.1 (published 2026-12-08): one ffmpeg frame of the sub-stream through AnyCam's relay. Tests EE2-EE3 |
 | AnyCam's cameras as Home Assistant camera entities (D10) | This plan, D10 | 4.4.0 (published 2026-12-06): integration installed and announced by AnyCam; a Restart bar; relay stream; login card; names both ways. Tests DD1-DD9, F12 |
