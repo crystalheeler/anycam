@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 8 December 2026. Store version: 4.4.1 (B102, B103; released 8 Dec). Built: 4.4.2 (B105), waiting for a push order. B104 waits on CrystalHeeler.
+**Compiled:** Updated 8 December 2026. Store version: 4.4.2 (B105; released 8 Dec), after 4.4.1 (B102, B103). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,8 +9,8 @@
 
 ## Next up: B105 choice, then the field test
 
-0. **Published 8 Dec 2026:** 4.4.1 (B102, B103), after 4.4.0 (D10, D11, F12, B59).
-1. **4.4.2 built (B105):** waits for CrystalHeeler's push and publish order.
+0. **Published 8 Dec 2026:** 4.4.1 (B102, B103) and 4.4.2 (B105).
+1. **Published 8 Dec 2026:** 4.4.2 (B105). Update, then press Restart once in AnyCam's bar.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
 4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
@@ -83,7 +83,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
-| A removed camera left "Entity not found" on the dashboard (B105) | This plan, B105 | 4.4.2: the AnyCam card hides itself; a note in edit mode. Card tests 5/5 |
+| A removed camera left "Entity not found" on the dashboard (B105) | This plan, B105 | 4.4.2 (published 2026-12-08): the AnyCam card hides itself; a note in edit mode. Card tests 5/5 |
 | The Restart button turned AnyCam's icon red (B102) | This plan, B102 | 4.4.1 (published 2026-12-08): the dropped connection is expected; the icon counts the last hour. Tests EE1, EE4 |
 | Home Assistant showed "No picture right now" (B103) | This plan, B103 | 4.4.1 (published 2026-12-08): one ffmpeg frame of the sub-stream through AnyCam's relay. Tests EE2-EE3 |
 | AnyCam's cameras as Home Assistant camera entities (D10) | This plan, D10 | 4.4.0 (published 2026-12-06): integration installed and announced by AnyCam; a Restart bar; relay stream; login card; names both ways. Tests DD1-DD9, F12 |
