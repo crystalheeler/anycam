@@ -158,21 +158,20 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <p class="eyebrow">AnyCam · Home Assistant add-on</p>
 <h1>AnyCam Build Plan</h1>
 <p class="meta">the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.</p>
-<p class="meta"><span class="mono">Updated 8 December 2026. Store version: 4.4.0 (D10, D11, F12, B59; released 6 Dec). Field check of 8 Dec: B102 and B103 fixed in the repo, not released; B104 waits on CrystalHeeler. · 20 open · 210 done</span></p>
+<p class="meta"><span class="mono">Updated 8 December 2026. Store version: 4.4.1 (B102, B103; released 8 Dec). B105 added (removed cameras on dashboards). B104 waits on CrystalHeeler. · 19 open · 212 done</span></p>
 </header>
 <nav class="bars" aria-label="Open items per group">
 <a class="bar g-a" style="--n:0" href="#group-a" title="Field tests: 0 open"><b>A · 0</b><span>Field tests</span></a>
-<a class="bar g-b" style="--n:13" href="#group-b" title="Bugs: 13 open"><b>B · 13</b><span>Bugs</span></a>
+<a class="bar g-b" style="--n:12" href="#group-b" title="Bugs: 12 open"><b>B · 12</b><span>Bugs</span></a>
 <a class="bar g-c" style="--n:4" href="#group-c" title="Video and recording: 4 open"><b>C · 4</b><span>Video and recording</span></a>
 <a class="bar g-d" style="--n:2" href="#group-d" title="Discovery and device support: 2 open"><b>D · 2</b><span>Discovery and device support</span></a>
 <a class="bar g-e" style="--n:0" href="#group-e" title="Code health: 0 open"><b>E · 0</b><span>Code health</span></a>
 <a class="bar g-f" style="--n:1" href="#group-f" title="Release engineering: 1 open"><b>F · 1</b><span>Release engineering</span></a>
 </nav><p class="bars-cap">Each bar is one group; its width is the number of open items.</p>
 <div class="filters" role="group" aria-label="Filter by status">
-<button type="button" class="chip" data-filter="all" aria-pressed="true">All <span class="n">20</span></button>
+<button type="button" class="chip" data-filter="all" aria-pressed="true">All <span class="n">19</span></button>
 <button type="button" class="chip st-You" data-filter="You" aria-pressed="false"><span class="dot"></span>Waiting on you <span class="n">6</span></button>
-<button type="button" class="chip st-Discuss" data-filter="Discuss" aria-pressed="false"><span class="dot"></span>Discuss first <span class="n">4</span></button>
-<button type="button" class="chip st-Ready" data-filter="Ready" aria-pressed="false"><span class="dot"></span>Ready to build <span class="n">2</span></button>
+<button type="button" class="chip st-Discuss" data-filter="Discuss" aria-pressed="false"><span class="dot"></span>Discuss first <span class="n">5</span></button>
 <button type="button" class="chip st-Later" data-filter="Later" aria-pressed="false"><span class="dot"></span>Later <span class="n">8</span></button>
 </div>
 <div class="top" data-all-only>
@@ -184,11 +183,11 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <li class="g-b"><span class="id">B33</span><span class="t"><a href="#B33">One Amcrest camera gets two cards</a></span><span class="x">Rescan Test System C: 3.8.0 may already fix it.; If not, CrystalHeeler finds the cause before any change.</span></li>
 <li class="g-c"><span class="id">C23</span><span class="t"><a href="#C23">Storage tab revamp</a></span><span class="x">CrystalHeeler sends the list.; A design talk before any code.</span></li>
 </ul></div>
-<div class="panel"><h2>Next up: 4.4.1 scope, then the field test</h2><ol class="order">
-<li><span><strong>Published 6 Dec 2026:</strong> 4.3.2 (B101, <a href="#B91">B91</a>) and 4.4.0 (<a href="#D10">D10</a>, <a href="#D11">D11</a>, <a href="#F12">F12</a>, <a href="#B59">B59</a>).</span></li>
-<li><span><strong>4.4.1 (scope to confirm):</strong> B102 and B103, fixed in the repo; the run.sh bashio warning.</span></li>
+<div class="panel"><h2>Next up: B105 choice, then the field test</h2><ol class="order">
+<li><span><strong>Published 8 Dec 2026:</strong> 4.4.1 (B102, B103), after 4.4.0 (<a href="#D10">D10</a>, <a href="#D11">D11</a>, <a href="#F12">F12</a>, <a href="#B59">B59</a>).</span></li>
+<li><span><strong>B105 (CrystalHeeler):</strong> choose how removed cameras leave the dashboard.</span></li>
 <li><span><strong>B104 (CrystalHeeler):</strong> compare channel 8's main-stream settings in the DVR with channel 2's.</span></li>
-<li><span><strong>Field test (CrystalHeeler):</strong> House B's camera dashboard; Microseven login; still pictures. Send AnyCam's log.</span></li>
+<li><span><strong>Field test (CrystalHeeler):</strong> still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.</span></li>
 <li><span><strong><a href="#B62">B62</a> check (CrystalHeeler):</strong> phone live view on Test System A, away from home. Then decide <a href="#C36">C36</a>.</span></li>
 <li><span><strong>Waiting on CrystalHeeler:</strong> zones clear of the street (<a href="#B88">B88</a>); <a href="#B86">B86</a>, <a href="#B76">B76</a>, <a href="#B77">B77</a>, <a href="#B33">B33</a>, <a href="#C23">C23</a>, <a href="#F11">F11</a>. <a href="#D9">D9</a> not scheduled.</span></li>
 </ol>
@@ -197,9 +196,8 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <div class="ghead"><span class="gl">A</span><h2>Field tests</h2><span class="gcount">0 open</span></div><div class="cards">
 </div></section>
 <section class="group g-b" id="group-b">
-<div class="ghead"><span class="gl">B</span><h2>Bugs</h2><span class="gcount">13 open</span></div><div class="cards">
-<article class="card" id="B102" data-status="Ready"><div class="ctop"><span class="id">B102</span><span class="pill st-Ready">Ready to build</span><span class="prio">Priority</span></div><h3>The Restart button turns AnyCam's icon red</h3><p class="found">Discovered 8 Dec 2026 in 4.4.0 running on Test Systems A and B</p><dl><dt>Problem</dt><dd>Home Assistant drops the connection as it restarts; AnyCam did not catch that, logged an error, and one error keeps the icon red for days.</dd><dt>Solution(s)</dt><dd><ul><li>Fixed in the repo, not released: the dropped connection is expected.</li><li>The icon now counts only the last hour.</li></ul></dd></dl></article>
-<article class="card" id="B103" data-status="Ready"><div class="ctop"><span class="id">B103</span><span class="pill st-Ready">Ready to build</span><span class="prio">Priority</span></div><h3>Home Assistant shows "No picture right now" for every camera</h3><p class="found">Discovered 8 Dec 2026 in 4.4.0 running on Test System B</p><dl><dt>Problem</dt><dd>Pictures came from go2rtc's frame.jpeg, which gave nothing from the DVR's 4K H.265 streams. Live video works.</dd><dt>Solution(s)</dt><dd>Fixed in the repo, not released: one ffmpeg frame from the sub-stream through AnyCam's relay, kept 5 s.</dd></dl></article>
+<div class="ghead"><span class="gl">B</span><h2>Bugs</h2><span class="gcount">12 open</span></div><div class="cards">
+<article class="card" id="B105" data-status="Discuss"><div class="ctop"><span class="id">B105</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>A removed camera leaves "Entity not found" on the dashboard</h3><p class="found">Discovered 8 Dec 2026 in 4.4.0 running on Test System B</p><dl><dt>Problem</dt><dd>Removing a card in AnyCam removes its entity; the AnyCam card on the dashboard then shows Home Assistant's warning box.</dd><dt>Solution(s)</dt><dd><ul><li>The AnyCam card hides itself when its camera is gone, and shows a note in edit mode.</li><li>Or the integration also removes those cards from dashboards.</li></ul></dd></dl></article>
 <article class="card" id="B104" data-status="You"><div class="ctop"><span class="id">B104</span><span class="pill st-You">Waiting on you</span><span class="prio">Priority</span></div><h3>Driveway-left's 4K stream gives no video through go2rtc</h3><p class="found">Discovered 8 Dec 2026 in 4.4.0 running on Test System B</p><dl><dt>Problem</dt><dd>Channel 8's main stream times out in go2rtc, alone too; the other four DVR channels play. The card works on its sub-stream.</dd><dt>Solution(s)</dt><dd><ul><li>CrystalHeeler compares channel 8's main-stream settings in the DVR with channel 2's.</li><li>Later: the camera entity falls back to the sub-stream.</li></ul></dd></dl></article>
 <article class="card" id="B88" data-status="Discuss"><div class="ctop"><span class="id">B88</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>Driveway-left records cars on the street at night</h3><p class="found">Discovered 26 Oct 2026 in 4.1.0 running on Test System B</p><dl><dt>Problem</dt><dd>Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people.</dd><dt>Solution(s)</dt><dd><ul><li>CrystalHeeler redraws the zones clear of the street.</li><li>Later: a person and vehicle classifier per zone.</li></ul></dd></dl></article>
 <article class="card" id="B86" data-status="Discuss"><div class="ctop"><span class="id">B86</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>Insects record the back yard at night</h3><p class="found">Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B</p><dl><dt>Problem</dt><dd>Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones.</dd><dt>Solution(s)</dt><dd><ul><li>CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only".</li><li>Later: minimum object size and tracking (<a href="#C32">C32</a>).</li></ul></dd></dl></article>
@@ -231,8 +229,10 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <div class="ghead"><span class="gl">F</span><h2>Release engineering</h2><span class="gcount">1 open</span></div><div class="cards">
 <article class="card" id="F11" data-status="Discuss"><div class="ctop"><span class="id">F11</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>Home Assistant cannot update one rc to the next</h3><p class="found">Discovered 25 Oct 2026 in 3.9.0-rc2.0 on a store install</p><dl><dt>Problem</dt><dd>Home Assistant cannot read "rc2.0", so it greys the Update button between two rc builds. The Supervisor command still updates.</dd><dt>Solution(s)</dt><dd><ul><li>Now: update with the Supervisor command.</li><li>Or change the rc format to "rcN" (CrystalHeeler's decision).</li><li>A release-gate check of Home Assistant's version order.</li></ul></dd></dl></article>
 </div></section>
-<section data-all-only id="done"><div class="ghead" style="--g:var(--st-ready-fg)"><h2>Done</h2><span class="gcount">210 items off the older lists</span></div>
+<section data-all-only id="done"><div class="ghead" style="--g:var(--st-ready-fg)"><h2>Done</h2><span class="gcount">212 items off the older lists</span></div>
 <div class="done-wrap"><table><thead><tr><th>Item</th><th>Where it was listed</th><th>Evidence</th></tr></thead><tbody>
+<tr><td><span class="tick">✓</span>The Restart button turned AnyCam's icon red (B102)</td><td>This plan, B102</td><td>4.4.1 (published 2026-12-08): the dropped connection is expected; the icon counts the last hour. Tests EE1, EE4</td></tr>
+<tr><td><span class="tick">✓</span>Home Assistant showed "No picture right now" (B103)</td><td>This plan, B103</td><td>4.4.1 (published 2026-12-08): one ffmpeg frame of the sub-stream through AnyCam's relay. Tests EE2-EE3</td></tr>
 <tr><td><span class="tick">✓</span>AnyCam's cameras as Home Assistant camera entities (D10)</td><td>This plan, D10</td><td>4.4.0 (published 2026-12-06): integration installed and announced by AnyCam; a Restart bar; relay stream; login card; names both ways. Tests DD1-DD9, F12</td></tr>
 <tr><td><span class="tick">✓</span>Detections and controls as entities (D11)</td><td>This plan, D11</td><td>4.4.0 (published 2026-12-06): motion, zone, recording, online, logged-in sensors; Record switch; events. Tests DD10-DD12, F12</td></tr>
 <tr><td><span class="tick">✓</span>Test the Home Assistant integration (F12)</td><td>This plan, F12</td><td>4.4.0 (published 2026-12-06): tests/ha in WSL, in gate 8; 13 checks on Home Assistant 2026.10.4 and 2026.2.3</td></tr>

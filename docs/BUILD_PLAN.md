@@ -1,18 +1,18 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 8 December 2026. Store version: 4.4.0 (D10, D11, F12, B59; released 6 Dec). Field check of 8 Dec: B102 and B103 fixed in the repo, not released; B104 waits on CrystalHeeler.
+**Compiled:** Updated 8 December 2026. Store version: 4.4.1 (B102, B103; released 8 Dec). B105 added (removed cameras on dashboards). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
 
 ---
 
-## Next up: 4.4.1 scope, then the field test
+## Next up: B105 choice, then the field test
 
-0. **Published 6 Dec 2026:** 4.3.2 (B101, B91) and 4.4.0 (D10, D11, F12, B59).
-1. **4.4.1 (scope to confirm):** B102 and B103, fixed in the repo; the run.sh bashio warning.
+0. **Published 8 Dec 2026:** 4.4.1 (B102, B103), after 4.4.0 (D10, D11, F12, B59).
+1. **B105 (CrystalHeeler):** choose how removed cameras leave the dashboard.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
-3. **Field test (CrystalHeeler):** House B's camera dashboard; Microseven login; still pictures. Send AnyCam's log.
+3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
 4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
 5. **Waiting on CrystalHeeler:** zones clear of the street (B88); B86, B76, B77, B33, C23, F11. D9 not scheduled.
 
@@ -42,8 +42,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| B102 | Ready | **The Restart button turns AnyCam's icon red** | Discovered 8 Dec 2026 in 4.4.0 running on Test Systems A and B | Home Assistant drops the connection as it restarts; AnyCam did not catch that, logged an error, and one error keeps the icon red for days. | • Fixed in the repo, not released: the dropped connection is expected. • The icon now counts only the last hour. |
-| B103 | Ready | **Home Assistant shows "No picture right now" for every camera** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Pictures came from go2rtc's frame.jpeg, which gave nothing from the DVR's 4K H.265 streams. Live video works. | Fixed in the repo, not released: one ffmpeg frame from the sub-stream through AnyCam's relay, kept 5 s. |
+| B105 | Discuss | **A removed camera leaves "Entity not found" on the dashboard** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Removing a card in AnyCam removes its entity; the AnyCam card on the dashboard then shows Home Assistant's warning box. | • The AnyCam card hides itself when its camera is gone, and shows a note in edit mode. • Or the integration also removes those cards from dashboards. |
 | B104 | You | **Driveway-left's 4K stream gives no video through go2rtc** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Channel 8's main stream times out in go2rtc, alone too; the other four DVR channels play. The card works on its sub-stream. | • CrystalHeeler compares channel 8's main-stream settings in the DVR with channel 2's. • Later: the camera entity falls back to the sub-stream. |
 | B88 | Discuss | **Driveway-left records cars on the street at night** | Discovered 26 Oct 2026 in 4.1.0 running on Test System B | Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people. | • CrystalHeeler redraws the zones clear of the street. • Later: a person and vehicle classifier per zone. |
 | B86 | Discuss | **Insects record the back yard at night** | Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B | Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones. | • CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only". • Later: minimum object size and tracking (C32). |
@@ -85,6 +84,8 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| The Restart button turned AnyCam's icon red (B102) | This plan, B102 | 4.4.1 (published 2026-12-08): the dropped connection is expected; the icon counts the last hour. Tests EE1, EE4 |
+| Home Assistant showed "No picture right now" (B103) | This plan, B103 | 4.4.1 (published 2026-12-08): one ffmpeg frame of the sub-stream through AnyCam's relay. Tests EE2-EE3 |
 | AnyCam's cameras as Home Assistant camera entities (D10) | This plan, D10 | 4.4.0 (published 2026-12-06): integration installed and announced by AnyCam; a Restart bar; relay stream; login card; names both ways. Tests DD1-DD9, F12 |
 | Detections and controls as entities (D11) | This plan, D11 | 4.4.0 (published 2026-12-06): motion, zone, recording, online, logged-in sensors; Record switch; events. Tests DD10-DD12, F12 |
 | Test the Home Assistant integration (F12) | This plan, F12 | 4.4.0 (published 2026-12-06): tests/ha in WSL, in gate 8; 13 checks on Home Assistant 2026.10.4 and 2026.2.3 |
