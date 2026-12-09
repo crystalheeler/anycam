@@ -1,20 +1,20 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 6 December 2026. Store version: 4.4.0 (D10, D11, F12, B59; released 6 Dec), after 4.3.2 (B101, B91). Waiting on CrystalHeeler: the field test and the B62 phone check.
+**Compiled:** Updated 8 December 2026. Store version: 4.4.0 (D10, D11, F12, B59; released 6 Dec). Field check of 8 Dec: B102 and B103 fixed in the repo, not released; B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
 
 ---
 
-## Next up: field test of 4.3.2 and 4.4.0
+## Next up: 4.4.1 scope, then the field test
 
 0. **Published 6 Dec 2026:** 4.3.2 (B101, B91) and 4.4.0 (D10, D11, F12, B59).
-1. **Field test (CrystalHeeler):** update; restart Home Assistant from AnyCam's bar; check the cameras, the AnyCam card and a rename. Send AnyCam's log.
-2. **Also check:** Microseven login on a new install, smooth still pictures; AnyCam opens through Home Assistant only.
-3. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
-4. **D9:** approved 2 Nov, not scheduled.
-5. **Waiting on CrystalHeeler:** zones clear of the street (B88); B86, B76, B77, B33, C23, F11.
+1. **4.4.1 (scope to confirm):** B102 and B103, fixed in the repo; the run.sh bashio warning.
+2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
+3. **Field test (CrystalHeeler):** House B's camera dashboard; Microseven login; still pictures. Send AnyCam's log.
+4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
+5. **Waiting on CrystalHeeler:** zones clear of the street (B88); B86, B76, B77, B33, C23, F11. D9 not scheduled.
 
 ---
 
@@ -42,6 +42,9 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
+| B102 | Ready | **The Restart button turns AnyCam's icon red** | Discovered 8 Dec 2026 in 4.4.0 running on Test Systems A and B | Home Assistant drops the connection as it restarts; AnyCam did not catch that, logged an error, and one error keeps the icon red for days. | • Fixed in the repo, not released: the dropped connection is expected. • The icon now counts only the last hour. |
+| B103 | Ready | **Home Assistant shows "No picture right now" for every camera** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Pictures came from go2rtc's frame.jpeg, which gave nothing from the DVR's 4K H.265 streams. Live video works. | Fixed in the repo, not released: one ffmpeg frame from the sub-stream through AnyCam's relay, kept 5 s. |
+| B104 | You | **Driveway-left's 4K stream gives no video through go2rtc** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Channel 8's main stream times out in go2rtc, alone too; the other four DVR channels play. The card works on its sub-stream. | • CrystalHeeler compares channel 8's main-stream settings in the DVR with channel 2's. • Later: the camera entity falls back to the sub-stream. |
 | B88 | Discuss | **Driveway-left records cars on the street at night** | Discovered 26 Oct 2026 in 4.1.0 running on Test System B | Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people. | • CrystalHeeler redraws the zones clear of the street. • Later: a person and vehicle classifier per zone. |
 | B86 | Discuss | **Insects record the back yard at night** | Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B | Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones. | • CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only". • Later: minimum object size and tracking (C32). |
 | B62 | You | **Phone live view freezes on Test System A** | Discovered 15 Oct 2026 in 3.8.0 running on Test System A | Away from home, the phone's video lost up to 27% of its packets, because the site's router let ZeroTier only relay. Since about November the site has IPv6, and ZeroTier connects direct. | • CrystalHeeler checks live view on the phone away from home. • If it plays smoothly: close B62 and decide C36. |

@@ -2774,13 +2774,14 @@ async def test_snapshot_loop():
           and body[cid]["frame_bytes"] == 5 and body[cid]["restarts"] == 2, str(body))
     saved_buf = list(cd._LOG_BUFFER)
     cd._LOG_BUFFER.clear()
-    cd._LOG_BUFFER.extend([{"level": "warning", "msg": "w", "t": 10.0},
-                           {"level": "error", "msg": "e", "t": 20.0}])
+    now = time.time()        # 4.4.1: the icon counts only the last hour
+    cd._LOG_BUFFER.extend([{"level": "warning", "msg": "w", "t": now - 20},
+                           {"level": "error", "msg": "e", "t": now - 10}])
     try:
-        body = json.loads((await cd.api_logs(make_mocked_request("GET", "/api/logs?since=15"))).body)
+        body = json.loads((await cd.api_logs(make_mocked_request("GET", f"/api/logs?since={now - 15}"))).body)
         check("Y13 /api/logs: entries after 'since', worst level of the last 50",
               body["status"] == "error" and [e["msg"] for e in body["entries"]] == ["e"])
-        cd._LOG_BUFFER[:] = [{"level": "warning", "msg": "w", "t": 10.0}]
+        cd._LOG_BUFFER[:] = [{"level": "warning", "msg": "w", "t": now - 20}]
         body = json.loads((await cd.api_logs(make_mocked_request("GET", "/api/logs"))).body)
         check("Y13 ... warnings only: warning", body["status"] == "warning" and len(body["entries"]) == 1)
     finally:
@@ -7359,6 +7360,84 @@ async def test_b96_c37():
 
 
 
+async def test_441():
+    print("\n[EE] 4.4.1 the Restart error, Home Assistant pictures, the icon's hour")
+    from unittest import mock
+    import aiohttp as _aio
+    HA = sys.modules["anycam_ha"]
+    M = sys.modules["anycam_motion"]
+    G = sys.modules["anycam_go2rtc"]
+    SN = sys.modules["anycam_snap"]
+    keep_cams = dict(cd.CAMERAS)
+    try:
+        # EE1 Home Assistant drops the connection as it restarts: no unhandled error
+        async def drop(method, path, payload=None):
+            raise _aio.ServerDisconnectedError()
+        HA._HA["restart_needed"] = True
+        with mock.patch.object(M, "_ha_api", drop):
+            r = await HA.api_ha_restart(make_mocked_request("POST", "/api/ha-restart"))
+            ok_notice = await HA._ha_call("services/persistent_notification/create", {})
+        check("EE1 4.4.1 the Restart button answers OK when Home Assistant drops the connection",
+              r.status == 200 and ok_notice is False)
+
+        # EE2 pictures come from the sub-stream through the relay, one ffmpeg, kept 5 s
+        cd.CAMERAS.clear()
+        cam = {"id": "c1", "name": "Porch", "status": "ready", "ip": "10.0.0.5",
+               "stream_url": "rtsp://u:p@10.0.0.5:554/main"}
+        cd.CAMERAS["c1"] = cam
+        sub = {"url": "rtsp://10.0.0.5:554/sub", "stream_width": 704}
+        seen, runs = [], []
+        async def relay(cid, url):
+            seen.append(url)
+            return f"rtsp://anycam:pw@{G.GO2RTC_API_HOST}:{G.GO2RTC_RTSP_PORT}/x"
+        async def frame(url):
+            runs.append(url)
+            return b"\xff\xd8REAL"
+        HA._MADE.clear()
+        cd._SNAP.pop("c1", None)
+        with mock.patch.object(G, "_card_snap_stream", lambda c: sub), \
+             mock.patch.object(G, "_go2rtc_relay", relay), mock.patch.object(HA, "_one_frame", frame):
+            j1 = await HA.camera_jpeg("c1")
+            j2 = await HA.camera_jpeg("c1")
+        check("EE2 4.4.1 a Home Assistant picture is one frame of the sub-stream through AnyCam's relay, "
+              "kept 5 s", j1 == j2 == b"\xff\xd8REAL" and len(runs) == 1
+              and seen and "/sub" in seen[0] and "10.0.0.5:554/main" not in seen[0], str((seen, runs)))
+
+        # EE3 no relay: the placeholder, never the camera's own address
+        HA._MADE.clear()
+        async def no_relay(cid, url):
+            return url
+        with mock.patch.object(G, "_card_snap_stream", lambda c: None), \
+             mock.patch.object(G, "_go2rtc_relay", no_relay), mock.patch.object(HA, "_one_frame", frame):
+            runs.clear()
+            j3 = await HA.camera_jpeg("c1")
+        check("EE3 4.4.1 without AnyCam's relay the picture says so; ffmpeg never opens the camera itself",
+              j3[:2] == b"\xff\xd8" and j3 != b"\xff\xd8REAL" and not runs)
+
+        # EE4 the icon: an error older than an hour no longer turns it red
+        keep_buf = list(cd._LOG_BUFFER)
+        try:
+            cd._LOG_BUFFER.clear()
+            cd._LOG_BUFFER.append({"level": "error", "msg": "old", "t": time.time() - 7200})
+            old = json.loads((await SN.api_logs(make_mocked_request("GET", "/api/logs"))).body)
+            cd._LOG_BUFFER.append({"level": "warning", "msg": "new", "t": time.time()})
+            new = json.loads((await SN.api_logs(make_mocked_request("GET", "/api/logs"))).body)
+        finally:
+            cd._LOG_BUFFER.clear()
+            cd._LOG_BUFFER.extend(keep_buf)
+        check("EE4 4.4.1 the icon shows the last hour: an old error is no longer red",
+              old["status"] == "ok" and new["status"] == "warning", str((old["status"], new["status"])))
+
+        # EE5 run.sh uses bashio's new name
+        run = (Path(__file__).resolve().parent.parent / "run.sh").read_text(encoding="utf-8")
+        check("EE5 4.4.1 run.sh reads the ingress path with bashio::app (no deprecation warning)",
+              "bashio::app.ingress_entry" in run and "bashio::addon.ingress_entry" not in run)
+    finally:
+        cd.CAMERAS.clear()
+        cd.CAMERAS.update(keep_cams)
+        HA._MADE.clear()
+
+
 async def test_440():
     print("\n[DD] 4.4.0 D10/D11 Home Assistant entities, B59")
     from unittest import mock
@@ -7837,6 +7916,7 @@ async def main():
     await test_431()
     await test_432()
     await test_440()
+    await test_441()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
