@@ -1,16 +1,16 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 9 December 2026. Store version: 4.4.2 (B105; released 8 Dec). B106 (Scans menu on a phone) and B107 (removed cards) are fixed in the source, for 4.4.3. B104 waits on CrystalHeeler.
+**Compiled:** Updated 9 December 2026. Store version: 4.4.3 (B106, B107; released 9 Dec), after 4.4.2 (B105). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
 
 ---
 
-## Next up: 4.4.3 (B106, B107), then the field test
+## Next up: the 4.4.3 field check, then the field test
 
-0. **Published 8 Dec 2026:** 4.4.1 (B102, B103) and 4.4.2 (B105).
-1. **4.4.3 (B106, B107):** fixed in the source and tested; build on CrystalHeeler's order.
+0. **Published 9 Dec 2026:** 4.4.3 (B106, B107), after 4.4.2 (B105) on 8 Dec.
+1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
 4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
@@ -42,8 +42,6 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| B107 | Ready | **A removed card returns when its service is gone** | Discovered 9 Dec 2026 in 4.4.2 running on Test System A | A rescan gave back a removed card on any live host, unprobed (B53). The Pi always answers, so the stopped Oak-D add-on's old card returned every rescan. | Fixed in the source for 4.4.3: a card comes back only if the scan saw its port open. Tests FF5 to FF8. |
-| B106 | Ready | **Scans menu is untidy on a phone** | Discovered 9 Dec 2026 in 4.4.2 running on a phone | Host names wrapped with a stray dash, the address box's example was cut off, and the scan buttons and Rescan row did not line up. | Fixed in the source for 4.4.3: phone layout for the host list and buttons. Checked at 360, 812 and 1366 px wide. |
 | B104 | You | **DVR channels give Home Assistant no video at times** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Channel 8's 4K stream failed alone at 20:32; at 22:16 the DVR stopped answering on several channels, AnyCam's recordings too. Six 4K streams may be more than the DVR serves. | • CrystalHeeler compares channel 8's settings with channel 2's. • Home Assistant could use the sub-stream for live video. |
 | B88 | Discuss | **Driveway-left records cars on the street at night** | Discovered 26 Oct 2026 in 4.1.0 running on Test System B | Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people. | • CrystalHeeler redraws the zones clear of the street. • Later: a person and vehicle classifier per zone. |
 | B86 | Discuss | **Insects record the back yard at night** | Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B | Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones. | • CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only". • Later: minimum object size and tracking (C32). |
@@ -85,6 +83,8 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| A removed card came back on every rescan, port closed (B107) | This plan, B107 | 4.4.3 (published 2026-12-09): given back only when the scan saw its port open. Tests FF5 to FF8 |
+| Scans menu untidy on a phone (B106) | This plan, B106 | 4.4.3 (published 2026-12-09): phone layout; checked at 360, 812 and 1366 px. Tests FF1 to FF4 |
 | A removed camera left "Entity not found" on the dashboard (B105) | This plan, B105 | 4.4.2 (published 2026-12-08): the AnyCam card hides itself; a note in edit mode. Card tests 5/5 |
 | The Restart button turned AnyCam's icon red (B102) | This plan, B102 | 4.4.1 (published 2026-12-08): the dropped connection is expected; the icon counts the last hour. Tests EE1, EE4 |
 | Home Assistant showed "No picture right now" (B103) | This plan, B103 | 4.4.1 (published 2026-12-08): one ffmpeg frame of the sub-stream through AnyCam's relay. Tests EE2-EE3 |
