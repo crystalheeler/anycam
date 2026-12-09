@@ -64,7 +64,13 @@ def run_page() -> bool:
                            timeout=300)
     for line in _tail(r.stdout + r.stderr, r"FAIL|passed$|Error"):
         print("  " + line.strip())
-    return r.returncode == 0
+    # 4.4.2 (B105): the Home Assistant dashboard card
+    c = subprocess.run([node, str(HERE / "test_card.mjs"),
+                        str(REPO / "ha_integration" / "anycam" / "frontend" / "anycam-card.js")],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    for line in _tail(c.stdout + c.stderr, r"FAIL|passed$|Error"):
+        print("  card: " + line.strip())
+    return r.returncode == 0 and c.returncode == 0
 
 
 def run_names() -> bool:

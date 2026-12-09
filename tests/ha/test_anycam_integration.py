@@ -5,6 +5,8 @@ A fake AnyCam add-on answers on 127.0.0.1, as the real one does on the Pi.
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp import web
@@ -194,7 +196,8 @@ async def test_each_card_becomes_a_device_with_its_entities(hass: HomeAssistant,
     dev = device(hass, "aabbccddee01")
     assert dev.name == "Porch" and dev.manufacturer == "Hikvision"
     # the integration tells AnyCam its version, so AnyCam can end its restart notice
-    assert anycam.headers[0].get("X-AnyCam-Integration") == "1.0.0"
+    manifest = json.loads((Path(__file__).parent / "custom_components" / "anycam" / "manifest.json").read_text())
+    assert anycam.headers[0].get("X-AnyCam-Integration") == manifest["version"]
 
 
 async def test_stream_and_picture_come_from_anycam(hass: HomeAssistant, anycam) -> None:
