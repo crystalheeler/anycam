@@ -7491,6 +7491,31 @@ async def test_443():
         cd.REMOVED_CAMERAS.update(keep_removed)
 
 
+async def test_445():
+    print("\n[GG] 4.4.5 B108 the port scans skip nmap's own host check")
+    from unittest import mock
+    S = sys.modules["anycam_scan"]
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(list(cmd))
+        return mock.Mock(stdout="<nmaprun></nmaprun>", returncode=0)
+
+    with mock.patch.object(S.subprocess, "run", side_effect=fake_run):
+        S.focused_nmap_scan(["10.0.0.5", "10.0.0.6"])
+        S.broad_nmap_scan(["10.0.0.5"])
+    focused, broad = (seen + [[], []])[:2]
+    # GG1 hosts found alive by the sweep are port-scanned even when they answer slowly
+    check("GG1 4.4.5 B108 the focused scan does not ask again whether a host is up (-Pn)",
+          focused[:2] == ["nmap", "-Pn"] and "10.0.0.6" in focused, str(focused[:6]))
+    check("GG2 4.4.5 B108 the broad scan does not either",
+          broad[:2] == ["nmap", "-Pn"] and "0-10000" in broad, str(broad[:6]))
+    # GG3 the network sweep itself still decides which hosts are alive
+    src = Path(S.__file__).read_text(encoding="utf-8")
+    check("GG3 4.4.5 B108 the sweep keeps its host discovery (-sn)",
+          src.count('["nmap", "-sn"') == 2, "")
+
+
 async def test_440():
     print("\n[DD] 4.4.0 D10/D11 Home Assistant entities, B59")
     from unittest import mock
@@ -7971,6 +7996,7 @@ async def main():
     await test_440()
     await test_441()
     await test_443()
+    await test_445()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
