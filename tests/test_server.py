@@ -7516,6 +7516,40 @@ async def test_445():
           src.count('["nmap", "-sn"') == 2, "")
 
 
+async def test_446():
+    print("\n[HH] 4.4.6 B109 a removed open camera comes back open")
+    keep_cams, keep_removed = dict(cd.CAMERAS), dict(cd.REMOVED_CAMERAS)
+    try:
+        cd.CAMERAS.clear(); cd.REMOVED_CAMERAS.clear()
+        open_cam = camera(id="10.0.0.70_554", ip="10.0.0.70", status="ready", name="Hall",
+                          stream_url="rtsp://10.0.0.70:554/stream", credentials=None,
+                          stream_profiles=[{"url": "rtsp://10.0.0.70:554/stream"}])
+        blank = camera(id="10.0.0.71_554", ip="10.0.0.71", status="ready", name="Blank",
+                       stream_url="rtsp://10.0.0.71:554/stream", credentials=cd.encrypt_creds("", ""),
+                       stream_profiles=[])
+        locked = camera(id="10.0.0.72_554", ip="10.0.0.72", status="ready", name="Locked",
+                        stream_url="rtsp://10.0.0.72:554/stream", credentials=cd.encrypt_creds("admin", "x"))
+        in_url = camera(id="10.0.0.73_554", ip="10.0.0.73", status="ready", name="InUrl",
+                        stream_url="rtsp://admin:x@10.0.0.73:554/stream", credentials=None,
+                        stream_profiles=[])
+        for c in (open_cam, blank, locked, in_url):
+            cd._remember_removed(c)
+        R = cd.REMOVED_CAMERAS
+        check("HH1 4.4.6 B109 an open stream is kept as ready, with no password asked",
+              R["10.0.0.70_554"]["status"] == "ready" and not R["10.0.0.70_554"].get("requires_credentials"),
+              str(R["10.0.0.70_554"].get("status")))
+        check("HH2 4.4.6 B109 a blank login (Connect with empty fields) counts as open",
+              R["10.0.0.71_554"]["status"] == "ready", str(R["10.0.0.71_554"].get("status")))
+        check("HH3 4.4.6 B109 a saved login or a login in the address still asks for one",
+              R["10.0.0.72_554"]["status"] == "needs_credentials"
+              and R["10.0.0.73_554"]["status"] == "needs_credentials"
+              and all(R[i].get("credentials") is None for i in R)
+              and "admin:" not in json.dumps(list(R.values())))
+    finally:
+        cd.CAMERAS.clear(); cd.CAMERAS.update(keep_cams)
+        cd.REMOVED_CAMERAS.clear(); cd.REMOVED_CAMERAS.update(keep_removed)
+
+
 async def test_440():
     print("\n[DD] 4.4.0 D10/D11 Home Assistant entities, B59")
     from unittest import mock
@@ -7997,6 +8031,7 @@ async def main():
     await test_441()
     await test_443()
     await test_445()
+    await test_446()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
