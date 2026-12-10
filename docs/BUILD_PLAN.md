@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 9 December 2026. Store version: 4.4.4 (uninstall cleanup; published 10 Dec, field-tested on Test System B), after 4.4.3 (B106, B107). B104 waits on CrystalHeeler.
+**Compiled:** Updated 9 December 2026. Store version: 4.4.5 (B108, slow WiFi cameras; published 10 Dec), after 4.4.4 (uninstall cleanup, field-tested). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,7 +9,7 @@
 
 ## Next up: the 4.4.3 field check, then the field test
 
-0. **Published 10 Dec 2026:** 4.4.4, a Repairs fix removes the integration after AnyCam is uninstalled. Field-tested on Test System B.
+0. **Published 10 Dec 2026:** 4.4.5 (B108, the scan finds slow WiFi cameras), after 4.4.4 (uninstall cleanup, field-tested).
 1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
@@ -83,6 +83,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| The scan missed slow WiFi cameras, ESP32 boards (B108) | Found 2026-12-10 on Test System B after a fresh install | 4.4.5 (published 2026-12-10): -Pn on the focused and broad port scans; the sweep still finds live hosts. Tests GG1 to GG3 |
 | The integration stayed after AnyCam was removed (4.4.0 known issue) | CHANGELOG.md known issues, 4.4.0 to 4.4.3 | 4.4.4 (published 2026-12-10): integration 1.0.2 asks the Supervisor while AnyCam does not answer; a Repairs fix removes the entries and custom_components/anycam. Home Assistant tests, 22 on 2026.2.3 and 2026.10.4. Field test, Test System B, 2026-12-10: issue 3 min after uninstall; the fix removed entries, devices and files; a reinstall brought the integration back |
 | A removed card came back on every rescan, port closed (B107) | This plan, B107 | 4.4.3 (published 2026-12-09): given back only when the scan saw its port open. Tests FF5 to FF8 |
 | Scans menu untidy on a phone (B106) | This plan, B106 | 4.4.3 (published 2026-12-09): phone layout; checked at 360, 812 and 1366 px. Tests FF1 to FF4 |
