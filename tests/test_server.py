@@ -7501,10 +7501,13 @@ async def test_445():
         seen.append(list(cmd))
         return mock.Mock(stdout="<nmaprun></nmaprun>", returncode=0)
 
-    with mock.patch.object(S.subprocess, "run", side_effect=fake_run):
+    with mock.patch.object(S.subprocess, "run", side_effect=fake_run), \
+         mock.patch.object(S, "RECHECK_PAUSE_S", 0):
         S.focused_nmap_scan(["10.0.0.5", "10.0.0.6"])
         S.broad_nmap_scan(["10.0.0.5"])
-    focused, broad = (seen + [[], []])[:2]
+    # 4.4.7 (B110): the focused scan may add a recheck call; pick each by its ports
+    focused = next((c for c in seen if "0-10000" not in c), [])
+    broad = next((c for c in seen if "0-10000" in c), [])
     # GG1 hosts found alive by the sweep are port-scanned even when they answer slowly
     check("GG1 4.4.5 B108 the focused scan does not ask again whether a host is up (-Pn)",
           focused[:2] == ["nmap", "-Pn"] and "10.0.0.6" in focused, str(focused[:6]))
@@ -7512,8 +7515,78 @@ async def test_445():
           broad[:2] == ["nmap", "-Pn"] and "0-10000" in broad, str(broad[:6]))
     # GG3 the network sweep itself still decides which hosts are alive
     src = Path(S.__file__).read_text(encoding="utf-8")
+    # 4.4.7 (B110) added a second ARP sweep: two ARP sweeps plus the ICMP fallback
     check("GG3 4.4.5 B108 the sweep keeps its host discovery (-sn)",
-          src.count('["nmap", "-sn"') == 2, "")
+          src.count('["nmap", "-sn"') == 3, "")
+
+
+def _xml_hosts(*hosts):
+    """nmap XML: each (ip, [open ports]) as a host that is up."""
+    out = ["<nmaprun>"]
+    for ip, ports in hosts:
+        out.append(f'<host><status state="up"/><address addr="{ip}" addrtype="ipv4"/><ports>'
+                   + "".join(f'<port protocol="tcp" portid="{p}"><state state="open"/></port>'
+                             for p in ports)
+                   + "</ports></host>")
+    return "".join(out) + "</nmaprun>"
+
+
+async def test_447():
+    print("\n[II] 4.4.7 B110 a camera that stays quiet in the fast scan is checked again")
+    from unittest import mock
+    S = sys.modules["anycam_scan"]
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(list(cmd))
+        if "-sT" in cmd:
+            return mock.Mock(stdout=_xml_hosts(("10.0.0.6", [554, 81])), returncode=0)
+        return mock.Mock(stdout=_xml_hosts(("10.0.0.5", [80])), returncode=0)
+
+    with mock.patch.object(S.subprocess, "run", side_effect=fake_run), \
+         mock.patch.object(S, "RECHECK_PAUSE_S", 0):
+        got = S.focused_nmap_scan(["10.0.0.5", "10.0.0.6", "10.0.0.7"])
+    recheck = seen[1] if len(seen) > 1 else []
+    check("II1 4.4.7 B110 hosts with no camera port get a full-connect recheck, only they",
+          "-sT" in recheck and "-Pn" in recheck and "10.0.0.6" in recheck
+          and "10.0.0.7" in recheck and "10.0.0.5" not in recheck, str(recheck[-4:]))
+    check("II1 ... and a camera found by the recheck gets its card",
+          sorted(h["ip"] for h in got) == ["10.0.0.5", "10.0.0.6"], str([h["ip"] for h in got]))
+
+    seen.clear()
+    with mock.patch.object(S.subprocess, "run",
+                           side_effect=lambda cmd, **kw: seen.append(cmd) or mock.Mock(
+                               stdout=_xml_hosts(("10.0.0.5", [80])), returncode=0)), \
+         mock.patch.object(S, "RECHECK_PAUSE_S", 0):
+        S.focused_nmap_scan(["10.0.0.5"])
+    check("II2 4.4.7 B110 no recheck when every host answered", len(seen) == 1, str(len(seen)))
+
+    keep_cams, keep_removed = dict(cd.CAMERAS), dict(cd.REMOVED_CAMERAS)
+    try:
+        cd.CAMERAS.clear(); cd.REMOVED_CAMERAS.clear()
+        cd.CAMERAS["10.0.0.20_554"] = {"id": "10.0.0.20_554", "ip": "10.0.0.20"}
+        cd.REMOVED_CAMERAS["10.0.0.21_554"] = {"id": "10.0.0.21_554", "ip": "10.0.0.21"}
+        cd.REMOVED_CAMERAS["10.9.9.9_554"] = {"id": "10.9.9.9_554", "ip": "10.9.9.9"}
+        known = S._known_camera_ips("10.0.0.0/24")
+    finally:
+        cd.CAMERAS.clear(); cd.CAMERAS.update(keep_cams)
+        cd.REMOVED_CAMERAS.clear(); cd.REMOVED_CAMERAS.update(keep_removed)
+    check("II3 4.4.7 B110 known and removed cameras in the subnet are always scanned",
+          known == {"10.0.0.20", "10.0.0.21"}, str(sorted(known)))
+
+    sweeps = []
+
+    def arp_run(cmd, **kw):
+        sweeps.append(list(cmd))
+        ip = "10.0.0.30" if len(sweeps) == 1 else "10.0.0.31"
+        return mock.Mock(stdout=_xml_hosts((ip, [])), returncode=0)
+
+    with mock.patch.object(S.subprocess, "run", side_effect=arp_run), \
+         mock.patch.object(S, "_own_ipv4", lambda: None, create=True):
+        live = S.discover_live_hosts("10.0.0.0/24")
+    check("II4 4.4.7 B110 two ARP sweeps, the second with longer waits, and both are kept",
+          {"10.0.0.30", "10.0.0.31"} <= live and len(sweeps) >= 2
+          and "--min-rtt-timeout" in sweeps[1], str(sorted(live)))
 
 
 async def test_446():
@@ -8032,6 +8105,7 @@ async def main():
     await test_443()
     await test_445()
     await test_446()
+    await test_447()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
