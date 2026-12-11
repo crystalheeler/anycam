@@ -4,6 +4,18 @@ The build plan's tickets are short summaries (rule 12 in CLAUDE.md). Evidence, l
 
 The sections below hold each open ticket's full text as of 6 December 2026, when the tickets were trimmed.
 
+## C37: Automatic quality in Enhanced View (4.5.0)
+
+Asked by CrystalHeeler on 2026-12-11: "live view" and "classic view" made no sense, since both are live; label by quality, pick the best quality for each feed by itself, switch only after the connection stays poor for 10 to 20 s, switch back when it recovers, and keep a menu to choose by hand. CrystalHeeler chose the staged plan: 4.5.0 adds automatic quality on the go2rtc path, 4.6.0 removes the classic engine (C21).
+
+C3 (automatic quality in live view) was dropped on 2026-10-04 under "quality over bandwidth". C37 keeps that rule: it starts on the best stream and steps down only after sustained poor video.
+
+- Levels: the camera's streams from `_go2rtc_profiles`, best first, sent with Enhanced View's stream answer as size and codec only. MJPEG and, in a browser without it, H.265 are no level.
+- A poor second: no new picture (camera at 3 or more per second), rate under 40% of its usual, 5% lost packets or a freeze (WebRTC), a quarter of the pictures dropped, reconnecting, or an MSE jump to the live edge.
+- Down: 10 poor seconds in 15. Up: 60 s with at most 2 poor seconds; a level reached by stepping up that fails within 10 minutes doubles the wait, up to 10 minutes. A new open within 10 minutes starts on the last automatic level.
+- A level that gives no first picture after a switch goes back one level and is skipped for the visit; only the first level of an open falls to Basic quality.
+- Cost: nothing on the Pi (go2rtc passes each stream through). A switch shows the last picture for about 1 to 3 s while the new stream waits for its keyframe. High opens the camera's main stream, which matters for the DVR (B104).
+
 ## B101: AnyCam's page answers every device on the network
 
 *Discovered 6 Dec 2026 in 4.3.1 from the code; confirmed on a Pi by CrystalHeeler the same day. Status then: Ready.*

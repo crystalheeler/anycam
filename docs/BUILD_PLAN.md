@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 11 December 2026. Store version: 4.4.8 (B111, MJPEG cameras no longer called H.265; published 11 Dec), after 4.4.7 (B110, quiet hosts checked again). B104 waits on CrystalHeeler.
+**Compiled:** Updated 11 December 2026. Store version: 4.5.0 (C37, automatic quality in Enhanced View; published 11 Dec). Next: 4.6.0 (C21, Basic quality removed). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,11 +9,11 @@
 
 ## Next up: the 4.4.3 field check, then the field test
 
-0. **Published 11 Dec 2026:** 4.4.8 (B111, an MJPEG camera is no longer called H.265), after 4.4.7 (B110, the scan never drops a quiet camera).
+0. **Published 11 Dec 2026:** 4.5.0 (C37, automatic quality; the Live menu removed, C36). Building 4.6.0: C21.
 1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
-4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home. Then decide C36.
+4. **B62 check (CrystalHeeler):** phone live view on Test System A, away from home, now with automatic quality.
 5. **Waiting on CrystalHeeler:** zones clear of the street (B88); B86, B76, B77, B33, C23, F11. D9 not scheduled.
 
 ---
@@ -45,7 +45,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 | B104 | You | **DVR channels give Home Assistant no video at times** | Discovered 8 Dec 2026 in 4.4.0 running on Test System B | Channel 8's 4K stream failed alone at 20:32; at 22:16 the DVR stopped answering on several channels, AnyCam's recordings too. Six 4K streams may be more than the DVR serves. | • CrystalHeeler compares channel 8's settings with channel 2's. • Home Assistant could use the sub-stream for live video. |
 | B88 | Discuss | **Driveway-left records cars on the street at night** | Discovered 26 Oct 2026 in 4.1.0 running on Test System B | Headlights of cars on the street started about 13 recordings in one night. The cars pass through the gravel zone and the neighbours' zones. A headlight test stopped too few and missed people. | • CrystalHeeler redraws the zones clear of the street. • Later: a person and vehicle classifier per zone. |
 | B86 | Discuss | **Insects record the back yard at night** | Discovered 25 Oct 2026 in 3.9.0-rc1.0 running on Test System B | Insects in the infrared light made 9 recordings in one hour, one of 15.5 min. The back yard records at 0.8% change at night, also outside its zones. | • CrystalHeeler lowers the night sensitivity or turns on "Recording in zones only". • Later: minimum object size and tracking (C32). |
-| B62 | You | **Phone live view freezes on Test System A** | Discovered 15 Oct 2026 in 3.8.0 running on Test System A | Away from home, the phone's video lost up to 27% of its packets, because the site's router let ZeroTier only relay. Since about November the site has IPv6, and ZeroTier connects direct. | • CrystalHeeler checks live view on the phone away from home. • If it plays smoothly: close B62 and decide C36. |
+| B62 | You | **Phone live view freezes on Test System A** | Discovered 15 Oct 2026 in 3.8.0 running on Test System A | Away from home, the phone's video lost up to 27% of its packets, because the site's router let ZeroTier only relay. Since about November the site has IPv6, and ZeroTier connects direct. | • CrystalHeeler checks live view on the phone away from home. • Automatic quality (C37, 4.5.0) steps down on loss. |
 | B76 | You | **Insects are still recorded** | Discovered 24 Oct 2026 in 3.8.3 running on Test System B | Insects near the lens at night still start recordings. The sample clip's cause was B78, since fixed. | • CrystalHeeler checks night recordings for insects. • Later: tracking over several pictures (C32). |
 | B77 | You | **Light changes are still recorded** | Discovered 24 Oct 2026 in 3.8.3 running on Test System B | The day-to-night switch still starts a recording. The cause was B73, since fixed. | CrystalHeeler checks a day-to-night switch. |
 | B33 | You | **One Amcrest camera gets two cards** | Discovered 06 Oct 2026 in 3.7.0 running on Test System C | The scan made one card for port 554 and one for port 37777. Both play the same stream. | • Rescan Test System C: 3.8.0 may already fix it. • If not, CrystalHeeler finds the cause before any change. |
@@ -57,10 +57,9 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
 |---|---|---|---|---|---|
-| C36 | Discuss | **Remove the Live choice and the automatic switch?** | Requested 30 Oct 2026 in 4.1.2 by CrystalHeeler | C35 was built for B62. B62's cause was the network, and the player already falls back to MSE by itself. | • Wait for the B62 check. • If live view plays steadily on both systems: remove the Live choice, the switch and its toast. |
 | C23 | You | **Storage tab revamp** | Requested 05 Oct 2026 in 3.7.0-rc2.0 by CrystalHeeler | CrystalHeeler wants a larger revamp; details to follow. On an upright phone the file names are hidden. | • CrystalHeeler sends the list. • A design talk before any code. |
 | C25 | Later | **A better on/off switch for Remote Storage** | Requested 05 Oct 2026 in 3.7.0-rc2.0 by CrystalHeeler | "Do not upload" on each camera is an awkward way to turn Remote Storage off. | An "Enable remote storage" switch. |
-| C21 | Later | **Remove the classic engine** | Discovered 04 Oct 2026 in 3.1.0-rc1.0 from the code | The classic engine stays as the fallback when a camera or browser cannot play live video. | Remove it when nothing needs the fallback. |
+| C21 | Ready | **Remove the classic engine (Basic quality)** | Discovered 04 Oct 2026 in 3.1.0-rc1.0 from the code | The Pi decodes and re-encodes as JPEG for MJPEG cameras and browsers without H.265. Heavy and choppy. | • 4.6.0 (CrystalHeeler, 2026-12-11): MJPEG through go2rtc's player. • H.265 without browser support: a message. |
 ## D. Discovery and device support
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
@@ -83,6 +82,8 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| Automatic quality in Enhanced View (C37; C3 brought back) | CrystalHeeler, 2026-12-11: label by quality, step down after 10-20 s of poor video, back up on recovery, a manual menu | 4.5.0 (published 2026-12-11): the camera's streams are the levels; 10 poor seconds in 15 step down; 60 s steady steps up, the wait doubling to 10 min after a failed try; the Quality menu per camera and browser; LIVE-QUALITY log lines. Tests C37 in test_page.mjs, AY6 |
+| Remove the Live choice and the automatic switch (C36) | This plan, C36 | 4.5.0 (published 2026-12-11): the Live menu (C35) and its 12-hour MSE switch are gone; the Quality menu replaces it. Test AY5, C36 page check |
 | The scan missed slow WiFi cameras, ESP32 boards (B108) | Found 2026-12-10 on Test System B after a fresh install | 4.4.5 (published 2026-12-10): -Pn on the focused and broad port scans; the sweep still finds live hosts. Tests GG1 to GG3 |
 | A removed open camera came back locked (B109) | Found 2026-12-10 on Test System B after removing and rescanning the ESP32 boards | 4.4.6 (published 2026-12-10): only a camera that had a login is kept as needing one. Tests HH1 to HH3 |
 | A WiFi camera dropped out of one scan (B110) | Found 2026-12-10 on Test System B: a rescan after 4.4.6 missed an ESP32 board | 4.4.7 (published 2026-12-10): quiet hosts get a connect-scan recheck after 3 s; known and removed camera addresses always scanned; two ARP sweeps. Tests II1 to II4 |
