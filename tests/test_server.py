@@ -7007,9 +7007,28 @@ async def test_411():
     check("AY5 4.1.2 (C34) the recording border has its style, and stays still for reduced motion",
           ".camera-card.card-rec{border-color:var(--red);animation:recpulse" in html
           and "prefers-reduced-motion:reduce" in html)
-    check("AY5 ... (C35) Enhanced View's bar has this device's live mode: Automatic, WebRTC, Remote",
-          'id="focus-live-mode" onchange="liveModeSet(this.value)"' in html
-          and '<option value="auto">Automatic</option>' in html and '<option value="mse">Remote</option>' in html)
+    check("AY5 ... 4.5.0 (C37) Enhanced View's bar has the Quality menu, and no Live menu (C36)",
+          'id="focus-quality" onchange="qualitySet(this.value)"' in html
+          and 'id="focus-quality-box"' in html and 'focus-live-mode' not in html)
+    G = sys.modules["anycam_go2rtc"]
+    lv = G._go2rtc_quality_levels({"stream_url": "rtsp://u:p@10.0.0.9/main", "stream_codec": "HEVC",
+                                   "stream_width": 2560, "stream_height": 1440,
+                                   "sub_stream_url": "rtsp://u:p@10.0.0.9/sub", "sub_stream_codec": "h264",
+                                   "sub_stream_width": 704, "sub_stream_height": 480})
+    check("AY6 4.5.0 (C37) a camera's streams as quality levels: best first, size and codec, no address",
+          lv == [{"profile": 0, "width": 2560, "height": 1440, "codec": "hevc"},
+                 {"profile": 1, "width": 704, "height": 480, "codec": "h264"}]
+          and "rtsp" not in json.dumps(lv), json.dumps(lv))
+    check("AY6 ... a WebRTC camera has one level",
+          G._go2rtc_quality_levels({"display": "webrtc"}) == [{"profile": 0, "width": None, "height": None, "codec": ""}])
+    line = G._live_quality_line("cam1", "enhanced view", {"kind": "quality", "from": "High · 2560x1440",
+                                "to": "Low · 704x480", "auto": True, "why": "10 of the last 15 s were poor (no new picture 10 s)"})
+    check("AY6 ... the log line for a quality change",
+          line == "LIVE-QUALITY [cam1]: enhanced view: High · 2560x1440 -> Low · 704x480 "
+                  "(automatic: 10 of the last 15 s were poor (no new picture 10 s))", line)
+    focus_src = (REPO / "anycam_focus.py").read_text(encoding="utf-8")
+    check("AY6 ... Enhanced View's stream answer carries the levels",
+          '"levels": anycam_go2rtc._go2rtc_quality_levels(camera)' in focus_src)
 
 
 async def test_420():

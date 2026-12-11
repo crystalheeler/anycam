@@ -56,6 +56,9 @@ const DOM = {
   'focus-warning': el('focus-warning', {style: {display: 'none'}}),
   'focus-warn-text': el('focus-warn-text'),
   'focus-controls': el('focus-controls', {dataset: {}}),
+  // 4.5.0 (C37): the Quality menu
+  'focus-quality-box': el('focus-quality-box', {style: {display: 'none'}}),
+  'focus-quality': el('focus-quality', {dataset: {}}),
   // 3.4.0 (C17): the zone window
   'focus-zone-show': el('focus-zone-show', {checked: false}),
   'zone-svg': el('zone-svg', {classList: {add() {}, remove() {}, toggle() {}}, setAttribute() {},
@@ -340,8 +343,8 @@ ev('close'); ev('close'); ev('close');
 check('errors and closes after first frame never force classic', live() !== null && calls.poll.length === 0);
 check('close after first frame shows reconnecting', live().mode === 'reconnecting');
 ev('mode', 'WebRTC');
-check('mode event updates the label', live().mode === 'WebRTC'
-      && DOM['focus-info'].innerHTML.includes('Live (WebRTC)'));
+check('mode event: how it travels goes in the tooltip, not the label (C37)', live().mode === 'WebRTC'
+      && DOM['focus-info'].title === 'Plays over WebRTC' && !DOM['focus-info'].innerHTML.includes('Live ('));
 
 s = mount();
 s.el.video = {videoWidth: 3840, videoHeight: 2160,
@@ -354,6 +357,106 @@ check('stats backup: loading message hidden', loading() === 'none');
 s._f = 50; advance(1000);
 check('stats: fps measured as frames per second', live().fps === 25);
 check('info bar shows resolution and fps', DOM['focus-info'].innerHTML.includes('3840x2160 · 25 fps'));
+
+console.log('\n[C37] automatic quality');
+{
+  const raw = [{profile: 0, width: 2560, height: 1440, codec: 'hevc'},
+               {profile: 1, width: 704, height: 480, codec: 'h264'},
+               {profile: 2, width: 640, height: 480, codec: 'mjpeg'}];
+  const lv = g(`_qualityLevels(${JSON.stringify(raw)})`);
+  check('C37 levels: best first, High and Low, MJPEG left out (Basic quality)',
+        lv.length === 2 && lv[0].name === 'High' && lv[1].name === 'Low'
+        && g('_qualityLabel')(lv[1]) === 'Low · 704x480', JSON.stringify(lv));
+  globalThis.__noH265 = true; g('_h265Support = null');
+  const lv1 = g(`_qualityLevels(${JSON.stringify(raw.slice(0, 2))})`);
+  globalThis.__noH265 = false; g('_h265Support = null');
+  check('C37 ... a browser without H.265: only the H.264 stream, named Full',
+        lv1.length === 1 && lv1[0].profile === 1 && lv1[0].name === 'Full');
+  const lv3 = g(`_qualityLevels([{profile: 0, codec: 'h264'}, {profile: 1, codec: 'h264'}, {profile: 2, codec: 'h264'}])`);
+  check('C37 ... three levels: High, Medium, Low', lv3.map(l => l.name).join() === 'High,Medium,Low');
+  const ones = n => Array(n).fill(1), zeros = n => Array(n).fill(0);
+  const step = (poor, pos, wait, skip) => {
+    const q = g('_qualityState')(lv3, pos, wait);
+    q.poor = poor; if (skip) q.skip = skip;
+    return g('_qualityStep')(q);
+  };
+  check('C37 9 poor seconds in 15: stays', step(zeros(6).concat(ones(9)), 0) === -1);
+  check('C37 10 poor seconds in 15: one level down', step(zeros(5).concat(ones(10)), 0) === 1);
+  check('C37 an intermittent link (every other second poor): stays',
+        step(Array.from({length: 30}, (_, i) => i % 2), 0) === -1);
+  check('C37 fewer than 15 s on a level: stays', step(ones(14), 0) === -1);
+  check('C37 a level with no picture is skipped', step(ones(15), 0, 0, {1: true}) === 2);
+  check('C37 on the lowest level there is nowhere lower', step(ones(15), 2) === -1);
+  check('C37 60 s with at most 2 poor: one level up', step(zeros(58).concat([1, 1]), 2) === 1);
+  check('C37 ... 3 poor in 60 s: stays', step(zeros(57).concat([1, 1, 1]), 2) === -1);
+  check('C37 ... 59 s: stays', step(zeros(59), 2) === -1);
+  check('C37 ... after a failed try the wait is longer (120 s)', step(zeros(60), 2, 120) === -1
+        && step(zeros(120), 2, 120) === 1);
+
+  // the flow: High plays, then 10 s with no new picture move it to Low
+  calls.toast.length = calls.poll.length = calls.fetch.length = 0;
+  session++;
+  g('_focusSession = ' + session);
+  g(`_go2rtcMount('cam1', ${JSON.stringify(cam)}, {stream: 's0', profile: 0, codec: 'hevc'}, ${session}, false,
+                  _qualityState(_qualityLevels(${JSON.stringify(raw)}), 0, 0))`);
+  const h = live();
+  h.el.ondisconnect = () => { h._disconnected = true; }; h.el.remove = () => {};
+  h._f = 0;
+  h.el.video = {videoWidth: 2560, videoHeight: 1440, readyState: 4, poster: '',
+                getVideoPlaybackQuality: () => ({totalVideoFrames: h._f, droppedVideoFrames: 0})};
+  h.el._keepPicture = () => { h.el.video.poster = 'data:image/jpeg;base64,LAST'; };
+  ev('playing');
+  for (let i = 0; i < 20; i++) { h._f += 20; advance(1000); }
+  check('C37 flow: steady High stays High', live() === h && h.q.pos === 0 && h.q.poor.every(x => x === 0));
+  check('C37 ... the info bar names the level, and says automatic',
+        DOM['focus-info'].innerHTML.includes('<b>High:</b> 2560x1440') && DOM['focus-info'].innerHTML.includes('automatic'));
+  check('C37 ... the Quality menu: Automatic (High), then each level',
+        DOM['focus-quality-box'].style.display === ''
+        && DOM['focus-quality'].innerHTML.includes('Automatic (High)')
+        && DOM['focus-quality'].innerHTML.includes('Low · 704x480') && DOM['focus-quality'].value === 'auto');
+  globalThis.__nextInfo = {ok: true, stream: 's1', profile: 1, codec: 'h264'};
+  for (let i = 0; i < 9; i++) advance(1000);
+  await flush();
+  check('C37 ... 9 s with no new picture: still High', live() === h);
+  advance(1000);
+  await flush(); await flush();
+  const low = live();
+  check('C37 ... the 10th poor second: Low, through go2rtc, with the last picture kept',
+        low && low !== h && low.q.pos === 1 && h._disconnected && low.el.anycamPoster === 'data:image/jpeg;base64,LAST'
+        && calls.fetch.some(u => /\/api\/go2rtc\/focus\/cam1\?profile=1$/.test(u)) && calls.poll.length === 0,
+        JSON.stringify({pos: low && low.q.pos, fetch: calls.fetch}));
+  check('C37 ... the add-on log is told', calls.fetch.some(u => /\/api\/live_diag$/.test(u)));
+  // Low gives no picture: back to High, Low skipped, no Basic quality
+  low.el.ondisconnect = () => {}; low.el.remove = () => {};
+  globalThis.__nextInfo = {ok: true, stream: 's0', profile: 0, codec: 'hevc'};
+  advance(15100);
+  await flush(); await flush(); await flush();
+  const back = live();
+  check('C37 ... a level with no picture goes back a level and is skipped, not to Basic quality',
+        back && back !== low && back.q.pos === 0 && back.q.skip[1] === true && calls.poll.length === 0,
+        JSON.stringify({pos: back && back.q.pos, skip: back && back.q.skip, poll: calls.poll}));
+  // chosen by hand: kept per camera, and no automatic move
+  back.el.ondisconnect = () => {}; back.el.remove = () => {};
+  globalThis.__nextInfo = {ok: true, stream: 's1', profile: 1, codec: 'h264'};
+  g("qualitySet('1')");
+  await flush(); await flush();
+  const man = live();
+  check('C37 a level chosen in the menu: kept for this camera in this browser, and played',
+        JSON.parse(_store['anycam-quality']).cam1 === 1 && man !== back && man.q.pos === 1
+        && calls.toast.some(t => t[0].includes('Low · 704x480')));
+  man.el.ondisconnect = () => {}; man.el.remove = () => {};
+  man._f = 0;
+  man.el.video = {videoWidth: 704, videoHeight: 480, readyState: 4, poster: '',
+                  getVideoPlaybackQuality: () => ({totalVideoFrames: man._f, droppedVideoFrames: 0})};
+  ev('playing');
+  for (let i = 0; i < 70; i++) { man._f += 20; advance(1000); }
+  await flush();
+  check('C37 ... a chosen level never moves by itself', live() === man && man.q.pos === 1);
+  delete _store['anycam-quality'];
+  globalThis.__nextInfo = undefined;
+  g('_go2rtcUnmount()');
+  check('C37 ... no live player: the Quality menu hides', (g('_qualityMenu()'), DOM['focus-quality-box'].style.display === 'none'));
+}
 
 console.log('\n[O] user actions');
 check('3.0.1 (C20): the Classic button is gone', g('typeof focusUseClassic') === 'undefined'
@@ -562,18 +665,6 @@ console.log('\n[S] live cards');
   delete cards.lorex;
   g('cardLivePrune()');
   check('card removed: its player is dropped', !cst('lorex') && p._removed);
-
-  // 4.2.0 (B89): a live mode change restarts the players without the failure path
-  cardInfo = {ok: true, stream: 'anycam_mode_c0'};
-  drawCard('mode');
-  g("cardLiveAttach('mode')"); await flush(); await flush();
-  const sm = cst('mode');
-  fetched.length = 0; snaps.length = 0;
-  g('_liveModeRestart()'); await flush(); await flush();
-  check('B89 a live mode change: a new player, no failure report, no still pictures',
-        cst('mode') && cst('mode') !== sm && sm.el._removed && !snaps.includes('mode')
-        && !fetched.some(u => /\/api\/live_fail$/.test(u)),
-        JSON.stringify({same: cst('mode') === sm, removed: sm.el._removed, snaps, fetched}));
 
   // 4.3.1 (B97): AnyCam still checks the camera after its login: the card waits
   cardInfo = {ok: false, reason: 'checking the camera after its login', wait_ms: 3000};
@@ -807,7 +898,7 @@ check('C10 readable text for the H.265 error',
 check('C10 the message names Chrome or Edge', /Chrome or Edge/.test(g('_h265Help()')));
 check('B111 an MJPEG camera is not called H.265 when the browser lists H265',
       g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:JPEG => video:VP8, video:VP9, video:H264, video:AV1, video:H265, audio:OPUS')")
-        === 'this camera sends MJPEG video, which live view cannot play');
+        === 'this camera sends MJPEG video, which the browser player cannot play');
 check('B111 an H.265 camera is still named, with the browser list after =>',
       g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:H265 => video:VP8, video:H264')")
         === 'this browser cannot play H.265 video');
@@ -835,8 +926,8 @@ check('B111 another camera codec gives the general text',
   calls.toast.length = 0; session++; g('_focusSession = ' + session);
   const camNo = {id: 'cam9', name: 'X', stream_profiles: [{stream_codec: 'hevc'}]};
   const r2 = await g(`_go2rtcTryFocus('cam9', ${JSON.stringify(camNo)}, ${session})`);
-  check('C10 ... no H.264 stream: the classic view, with the plain message',
-        r2 === false && calls.toast.some(t => /cannot play H\.265/.test(t[0]) && t[1] === true));
+  check('C10 ... no H.264 stream: Basic quality, with the plain message',
+        r2 === false && calls.toast.some(t => /cannot play H\.265/.test(t[0]) && /Basic quality/.test(t[0]) && t[1] === true));
   globalThis.fetch = realFetch;
 }
 globalThis.__noH265 = false; g('_h265Support = null');
@@ -1285,34 +1376,16 @@ console.log('\n[3.9.0] cards stay paused behind Enhanced View (B81), playback nu
         && page.includes("if (!fromMenu && !document.getElementById('cameras-view').classList.contains('active'))"));
   check('D7 Back to Cameras shows in the status bar on every menu but the cameras',
         page.includes("if (back) back.style.display = (viewMap[v] && v !== 'cameras') ? '' : 'none';"));
-  // 4.1.2 (C35): the live mode per device
-  {
-    const store = {};
-    globalThis.localStorage = {getItem: k => (k in store ? store[k] : null),
-                               setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; }};
-    vm.runInThisContext('globalThis.__lm = {liveModeNow, liveModeGet};');   // the page script is loaded already
-    const fresh = __lm.liveModeNow();
-    store['anycam-live-mode'] = 'mse';
-    const forced = __lm.liveModeNow();
-    store['anycam-live-mode'] = 'auto'; store['anycam-live-auto-mse'] = String(Date.now() - 3600e3);
-    const autoOn = __lm.liveModeNow();
-    store['anycam-live-auto-mse'] = String(Date.now() - 13 * 3600e3);
-    const autoOld = __lm.liveModeNow();
-    check('C35 a device starts on WebRTC; Remote forces MSE; Automatic uses MSE for 12 h after heavy loss, then WebRTC again',
-          fresh === 'webrtc,mse' && forced === 'mse' && autoOn === 'mse' && autoOld === 'webrtc,mse',
-          [fresh, forced, autoOn, autoOld].join(' '));
-    globalThis.localStorage = {getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
-                               removeItem() {}};
-    check('C35 ... blocked browser storage: WebRTC, no error', __lm.liveModeNow() === 'webrtc,mse');
-    delete globalThis.localStorage;
-  }
-  check('C35 Automatic switches on 5% lost packets or 3 freezes, and both players use the device mode',
-        page.includes('const LIVE_AUTO_LOSS = 0.05;') && page.includes('const LIVE_AUTO_FREEZES = 3;')
-        && (page.match(/_liveAutoCheck\(value\);/g) || []).length === 2
-        && (page.match(/liveModeNow\(\);\s+\/\/ 4\.1\.2 \(C35\)/g) || []).length === 2);
-  check('C35 MSE jumps to the live edge when more than 2 s behind',
+  // 4.5.0 (C37): the Live menu (C35) is gone; MSE still jumps to the live edge
+  check('C36 no Live menu: both players use WebRTC with MSE as the player\'s own fallback',
+        !page.includes('liveModeNow') && !page.includes('_liveAutoCheck')
+        && page.includes("const LIVE_MODE = 'webrtc,mse';")
+        && page.includes("el.mode  = rtcOnly ? 'webrtc' : LIVE_MODE;") && page.includes('el.mode  = LIVE_MODE;')
+        && page.includes("localStorage.removeItem('anycam-live-mode')"));
+  check('C35 MSE jumps to the live edge when more than 2 s behind, and the jump counts as a poor second (C37)',
         page.includes('const LIVE_BEHIND_MAX_S = 2.0;')
-        && page.includes('if (end - v.currentTime > LIVE_BEHIND_MAX_S) v.currentTime = end - 0.3;'));
+        && page.includes('if (end - v.currentTime > LIVE_BEHIND_MAX_S) {')
+        && page.includes('this._edgeJumps = (this._edgeJumps || 0) + 1;'));
   check('C34 a recording camera gets the red border on its card and around Enhanced View',
         page.includes("_cardRecMark(cam.id, rec);") && page.includes("_focusRecMark();")
         && page.includes("(_recording[cam.id] ? ' card-rec' : '')"));
