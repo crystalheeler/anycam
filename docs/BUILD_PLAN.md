@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 9 December 2026. Store version: 4.4.7 (B110, quiet hosts checked again; published 10 Dec), after 4.4.6 (B109, removed open cameras come back open). B104 waits on CrystalHeeler.
+**Compiled:** Updated 11 December 2026. Store version: 4.4.8 (B111, MJPEG cameras no longer called H.265; published 11 Dec), after 4.4.7 (B110, quiet hosts checked again). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,7 +9,7 @@
 
 ## Next up: the 4.4.3 field check, then the field test
 
-0. **Published 10 Dec 2026:** 4.4.7 (B110, the scan never drops a quiet camera), after 4.4.6 (B109, a removed open camera comes back open).
+0. **Published 11 Dec 2026:** 4.4.8 (B111, an MJPEG camera is no longer called H.265), after 4.4.7 (B110, the scan never drops a quiet camera).
 1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
@@ -86,6 +86,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 | The scan missed slow WiFi cameras, ESP32 boards (B108) | Found 2026-12-10 on Test System B after a fresh install | 4.4.5 (published 2026-12-10): -Pn on the focused and broad port scans; the sweep still finds live hosts. Tests GG1 to GG3 |
 | A removed open camera came back locked (B109) | Found 2026-12-10 on Test System B after removing and rescanning the ESP32 boards | 4.4.6 (published 2026-12-10): only a camera that had a login is kept as needing one. Tests HH1 to HH3 |
 | A WiFi camera dropped out of one scan (B110) | Found 2026-12-10 on Test System B: a rescan after 4.4.6 missed an ESP32 board | 4.4.7 (published 2026-12-10): quiet hosts get a connect-scan recheck after 3 s; known and removed camera addresses always scanned; two ARP sweeps. Tests II1 to II4 |
+| An MJPEG camera was called H.265 in Enhanced View (B111) | Found 2026-12-11 on Test System B: an ESP32 board in Chrome | 4.4.8 (published 2026-12-11): the message reads only the camera's codec, before go2rtc's "=>"; MJPEG gets its own text. Tests B111 in test_page.mjs |
 | The integration stayed after AnyCam was removed (4.4.0 known issue) | CHANGELOG.md known issues, 4.4.0 to 4.4.3 | 4.4.4 (published 2026-12-10): integration 1.0.2 asks the Supervisor while AnyCam does not answer; a Repairs fix removes the entries and custom_components/anycam. Home Assistant tests, 22 on 2026.2.3 and 2026.10.4. Field test, Test System B, 2026-12-10: issue 3 min after uninstall; the fix removed entries, devices and files; a reinstall brought the integration back |
 | A removed card came back on every rescan, port closed (B107) | This plan, B107 | 4.4.3 (published 2026-12-09): given back only when the scan saw its port open. Tests FF5 to FF8 |
 | Scans menu untidy on a phone (B106) | This plan, B106 | 4.4.3 (published 2026-12-09): phone layout; checked at 360, 812 and 1366 px. Tests FF1 to FF4 |

@@ -805,6 +805,15 @@ check('C10 readable text for the H.265 error',
       g("_readableLiveError('mse: streams: codecs not matched: video:H265')") === 'this browser cannot play H.265 video'
       && g("_readableLiveError('webrtc/offer: ICE failed')") === 'the live connection could not be set up');
 check('C10 the message names Chrome or Edge', /Chrome or Edge/.test(g('_h265Help()')));
+check('B111 an MJPEG camera is not called H.265 when the browser lists H265',
+      g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:JPEG => video:VP8, video:VP9, video:H264, video:AV1, video:H265, audio:OPUS')")
+        === 'this camera sends MJPEG video, which live view cannot play');
+check('B111 an H.265 camera is still named, with the browser list after =>',
+      g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:H265 => video:VP8, video:H264')")
+        === 'this browser cannot play H.265 video');
+check('B111 another camera codec gives the general text',
+      g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:MPEG4 => video:H264, video:H265')")
+        === "this browser cannot play this camera's video format");
 {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
