@@ -157,8 +157,8 @@ def test_pure():
     raw = cd._go2rtc_config()
     conf = json.loads(raw)
     check("config is inline JSON (starts with '{')", raw.startswith("{"))
-    check("config: exact module allowlist (3.7.5-rc1.0, B47/B49: ffmpeg and the exec it runs through)",
-          conf["app"]["modules"] == ["api", "ws", "rtsp", "webrtc", "mp4", "ffmpeg", "exec"],
+    check("config: exact module allowlist (B47/B49: ffmpeg and exec; 4.6.0, C21: mjpeg)",
+          conf["app"]["modules"] == ["api", "ws", "rtsp", "webrtc", "mp4", "mjpeg", "ffmpeg", "exec"],
           str(conf["app"]["modules"]))
     check("config: echo/expr absent; exec only behind the API password (local_auth)",
           not {"echo", "expr"} & set(conf["app"]["modules"]) and conf["api"]["local_auth"] is True)
@@ -503,20 +503,15 @@ async def test_focus_engine():
         check("E5 go2rtc leave: unconsumed flag dropped", "focus_leave_kill" not in st)
         check("E5 go2rtc leave: nothing killed", not proc.killed)
 
-        # E6: legacy path records its engine and still starts native-res
+        # E6: 4.6.0 (C21): the classic engine is gone; an open without
+        # ?engine= (an older page) takes the go2rtc path too
         reset()
         await enter(engine="legacy")
         await asyncio.sleep(0)
-        check("E6 legacy enter: engine 'legacy'", cd._FOCUS_ENGINE == "legacy")
-        check("E6 legacy enter: native-res loop started as before",
-              started == [("cam1", True)], str(started))
-        st = cd._SNAP.get("cam1", {})
-        proc = FakeProc(); st["proc"] = proc
+        check("E6 4.6.0 (C21): no engine named: go2rtc path", cd._FOCUS_ENGINE == "go2rtc")
+        check("E6 4.6.0 (C21): no full-size loop started", not started, str(started))
         await leave()
-        check("E6 legacy leave: unchanged behaviour (sets flag, kills ffmpeg)",
-              st.get("focus_leave_kill") is True and proc.killed)
-        if st.get("task"):
-            st["task"].cancel()
+        check("E6 leave: focus cleared", cd._FOCUSED_CAMERA is None)
     finally:
         cd.snap_loop = real_snap_loop
         await asyncio.sleep(0)
@@ -533,48 +528,26 @@ async def test_265():
     cd.snap_loop = fake_snap_loop
     try:
         cd.CAMERAS.clear(); cd.CAMERAS["cam1"] = camera()
-        cd._SNAP.clear(); cd._MOTION.clear(); cd._FOCUS_ADAPTIVE.clear()
+        cd._SNAP.clear(); cd._MOTION.clear()
         cd._FOCUSED_CAMERA = None; cd._FOCUS_ENGINE = None
         st = cd._snap_state("cam1")
         st["frame"], st["frame_time"], st["frame_count"] = b"\xff\xd8thumb\xff\xd9", time.monotonic(), 500
-        cd._FOCUS_ADAPTIVE["cam1"] = {"tier_idx": 3, "locked": True,
-                                      "restarts_since_lock": 2, "run_start": 1.0}
         await cd.handle_focus_set(make_mocked_request(
             "POST", "/snap/focus/cam1", match_info={"camera_id": "cam1"}))
-        ada = cd._FOCUS_ADAPTIVE["cam1"]
-        check("G1 entry keeps a learned adaptive lock and resets its restart count",
-              ada["tier_idx"] == 3 and ada["locked"] is True
-              and ada["restarts_since_lock"] == 0 and ada["run_start"] is None, str(ada))
+        check("G1 4.6.0 (C21): the adaptive ladder state is gone",
+              not hasattr(cd, "_FOCUS_ADAPTIVE") and not hasattr(cd, "_build_focus_ladder"))
         _src = repo_source()
         check("G1 3.0.0-rc1.0: manual-tier endpoints, their flag and the old stream endpoint are gone",
               not any(x in _src for x in ("handle_focus_set_tier", "handle_focus_profiles",
                                           "/snap/focus/tier", "/snap/focus/profiles",
                                           "tier_change_kill", "manual_override",
                                           "def handle_stream(", '"/stream/{camera_id}"')))
-        check("G1 frame base recorded at entry", st.get("focus_frame_base") == 500)
-
-        async def snap_headers():
-            r = await cd.handle_snapshot(make_mocked_request(
-                "GET", "/snapshot/cam1?focus=1", match_info={"camera_id": "cam1"}))
-            return r.status, r.headers
-        status, h = await snap_headers()
-        check("G2 thumbnail still in buffer: X-Focus-Frames 0",
-              status == 200 and h.get("X-Focus-Frames") == "0", f"{status} {dict(h)}")
-        st["frame_count"] = 501
-        status, h = await snap_headers()
-        check("G2 first frame of the session: X-Focus-Frames 1", h.get("X-Focus-Frames") == "1")
-        if st.get("task"):
-            st["task"].cancel()
-
-        # A learned (non-manual) lock survives entry, as before.
-        cd._FOCUSED_CAMERA = None
-        cd._FOCUS_ADAPTIVE["cam1"] = {"tier_idx": 2, "locked": True,
-                                      "restarts_since_lock": 1, "run_start": 1.0}
-        await cd.handle_focus_set(make_mocked_request(
-            "POST", "/snap/focus/cam1", match_info={"camera_id": "cam1"}))
-        ada = cd._FOCUS_ADAPTIVE["cam1"]
-        check("G3 learned adaptive lock kept", ada["tier_idx"] == 2 and ada["locked"] is True, str(ada))
-        st = cd._SNAP["cam1"]
+        r = await cd.handle_snapshot(make_mocked_request(
+            "GET", "/snapshot/cam1?focus=1", match_info={"camera_id": "cam1"}))
+        check("G2 4.6.0 (C21): a poll for the camera in Enhanced View gets its last picture",
+              r.status == 200 and r.headers.get("X-Frame-Source") == "focus"
+              and "X-Focus-Frames" not in r.headers and "X-Step-Res" not in r.headers,
+              f"{r.status} {dict(r.headers)}")
         if st.get("task"):
             st["task"].cancel()
     finally:
@@ -721,9 +694,6 @@ async def test_motion():
             cd._SNAP["cam1"]["task"].cancel()   # the loop this pass restarted
 
         loops.clear(); cd._SNAP.clear()
-        cd._FOCUSED_CAMERA, cd._FOCUS_ENGINE = "cam1", "legacy"
-        cd._motion_ensure_loop("cam1")
-        check("H2 classic Enhanced View: no second loop", not loops)
         cd._FOCUSED_CAMERA, cd._FOCUS_ENGINE = "cam1", "go2rtc"
         cd._motion_ensure_loop("cam1")
         await real_sleep(0)
@@ -1662,59 +1632,21 @@ async def test_confirm():
 
 # ── P. 2.6.7 classic view and a camera that resets connections ──────────────
 async def test_acd_classic():
-    print("\n[P] 2.6.7 classic view honours the escalated cooldown")
-    cid, ip = "p1", "10.9.9.22"
-    cam = {"id": cid, "ip": ip, "name": "Hipcam/Microseven", "brand": "Hipcam/Microseven",
-           "stream_url": f"rtsp://{ip}:554/11", "stream_codec": "h264",
-           "http_snap_url": f"http://{ip}/tmpfs/snap.jpg"}
-    starts, waits, fell_back = [], [], []
-
-    class Proc:
-        def __init__(self):
-            self.returncode = None; self.pid = 4242
-            self.stdout = asyncio.StreamReader(); self.stdout.feed_eof()
-            self.stderr = asyncio.StreamReader(); self.stderr.feed_eof()
-        def kill(self): self.returncode = -9
-        def terminate(self): self.returncode = -15
-        def send_signal(self, s): self.returncode = -15
-        async def wait(self):
-            self.returncode = 1 if self.returncode is None else self.returncode
-            return self.returncode
-
-    async def fake_exec(*a, **k):
-        starts.append(a); return Proc()
-
-    async def fake_wait(ip_, secs, label=""):
-        waits.append((ip_, secs, label))
-
-    async def fake_http(cid_, cam_):
-        fell_back.append(cid_); cd._FOCUSED_CAMERA = None      # user leaves the view
-
-    real = (cd.asyncio.create_subprocess_exec, cd._throttle_wait_if_needed, cd.http_snap_loop,
-            cd._FOCUSED_CAMERA)
-    cd.asyncio.create_subprocess_exec = fake_exec
-    cd._throttle_wait_if_needed = fake_wait
-    cd.http_snap_loop = fake_http
-    cd.CAMERAS.clear(); cd.CAMERAS[cid] = cam
-    cd._FOCUSED_CAMERA = cid
-    cd._snap_last_access[cid] = time.monotonic()
-    cd._ACD_ESCALATED[ip] = time.monotonic() + 300
-    cd._HW_PROBED.set()
-    CAP.lines.clear()
-    try:
-        await asyncio.wait_for(cd.snap_loop(cid, cam["stream_url"], cam, native_res=True), timeout=20)
-        check("P1 every ffmpeg start waits out the cooldown first",
-              len(waits) >= 1 and waits[0][0] == ip, str(waits))
-        check("P1 one ffmpeg start, not six", len(starts) == 1, f"{len(starts)} starts")
-        check("P1 HTTP snapshots at once, with the reason logged",
-              fell_back == [cid]
-              and any("resetting RTSP connections" in l for l in CAP.lines), str(CAP.lines[-3:]))
-    except asyncio.TimeoutError:
-        check("P1 classic view finished", False, f"timed out; starts={len(starts)} waits={len(waits)}")
-    finally:
-        (cd.asyncio.create_subprocess_exec, cd._throttle_wait_if_needed, cd.http_snap_loop,
-         cd._FOCUSED_CAMERA) = real
-        cd._ACD_ESCALATED.pop(ip, None); cd.CAMERAS.clear()
+    print("\n[P] 2.6.7 a camera that resets connections")
+    # 4.6.0 (C21): P1 tested the classic view's own fallback, which is gone.
+    conf = json.loads(cd._go2rtc_config())
+    check("P0 4.6.0 (C21): go2rtc runs its mjpeg module, for the player's mjpeg mode",
+          "mjpeg" in conf["app"]["modules"])
+    board = {"id": "esp", "ip": "10.9.9.44", "stream_url": "rtsp://10.9.9.44:554/stream",
+             "stream_codec": "mjpeg", "stream_width": 800, "stream_height": 600,
+             "stream_profiles": [{"url": "rtsp://10.9.9.44:554/stream", "stream_codec": "",
+                                  "stream_width": None, "stream_height": None}]}
+    lv = cd._go2rtc_quality_levels(board)
+    check("P0 ... a board's profile saved without details takes the camera's MJPEG, 800x600",
+          lv[:1] == [{"profile": 0, "width": 800, "height": 600, "codec": "mjpeg"}], str(lv))
+    check("P1 4.6.0 (C21): snap_loop takes no native_res",
+          "native_res" not in __import__("inspect").signature(cd.snap_loop).parameters)
+    ip = "10.9.9.22"
     check("P2 no cooldown in force: _acd_active is False", cd._acd_active(ip) is False
           and cd._acd_active("") is False)
 
@@ -2344,19 +2276,20 @@ async def test_page_builder():
     check("W1 a complete document", html.startswith("<!DOCTYPE html>") and html.rstrip().endswith("</html>"))
     check("W1 every placeholder filled",
           not any(p in html for p in ("___BASE___", "___UNRESTRICTED___",
-                                      "___ADAPTIVE_QUALITY___", "___COMMUNITY___")))
+                                      "___ADAPTIVE_QUALITY___", "___COMMUNITY___"))
+          and "CFG_ADAPTIVE_QUALITY" not in html)
     check("W1 the page script is in the page, with the ingress path",
           f"const BASE = '{os.environ['INGRESS_PATH']}';" in html
           and cd._JS[-300:] in html and cd._JS[2000:2300] in html)
     check("W1 CSS braces are single", "*,*::before,*::after{box-sizing:border-box" in html
           and "{{" not in html)
-    real = (cd.CFG_UNRESTRICTED_BROWSER, cd.CFG_ADAPTIVE_QUALITY, cd.COMMUNITY_ENDPOINT, cd.HTML, cd.build_html)
+    real = (cd.CFG_UNRESTRICTED_BROWSER, cd.COMMUNITY_ENDPOINT, cd.HTML, cd.build_html)
     try:
-        cd.CFG_UNRESTRICTED_BROWSER, cd.CFG_ADAPTIVE_QUALITY = True, True
+        cd.CFG_UNRESTRICTED_BROWSER = True
         cd.COMMUNITY_ENDPOINT = "https://x.example/</script>"
         h2 = cd.build_html()
         check("W2 the settings reach the script",
-              "const CFG_UNRESTRICTED_BROWSER = true;" in h2 and "const CFG_ADAPTIVE_QUALITY     = true;" in h2
+              "const CFG_UNRESTRICTED_BROWSER = true;" in h2
               and "const STORAGE_UNRESTRICTED = true;" in h2)
         check("W2 the community address is a JSON string with < escaped",
               'const COMMUNITY_ENDPOINT = "https://x.example/\\u003c/script>";' in h2)
@@ -2372,7 +2305,7 @@ async def test_page_builder():
               builds == [1] and r1.text == r2.text == "<html>built</html>"
               and r1.content_type == "text/html")
     finally:
-        (cd.CFG_UNRESTRICTED_BROWSER, cd.CFG_ADAPTIVE_QUALITY, cd.COMMUNITY_ENDPOINT,
+        (cd.CFG_UNRESTRICTED_BROWSER, cd.COMMUNITY_ENDPOINT,
          cd.HTML, cd.build_html) = real
         cd.HTML = None
 
@@ -2387,28 +2320,22 @@ async def test_focus_more():
         await asyncio.sleep(1000)
     with _Swap(snap_loop=fake_snap_loop):
         cd.CAMERAS.clear(); cd.CAMERAS["cam1"] = camera()
-        cd._SNAP.clear(); cd._MOTION.clear(); cd._FOCUS_ADAPTIVE.clear()
+        cd._SNAP.clear(); cd._MOTION.clear()
         cd._FOCUSED_CAMERA = None; cd._FOCUS_ENGINE = None
         r = await cd.handle_focus_set(make_mocked_request(
             "POST", "/snap/focus/nope", match_info={"camera_id": "nope"}))
         check("X1 unknown camera: 404 and no focus", r.status == 404 and cd._FOCUSED_CAMERA is None)
+        # 4.6.0 (C21): one engine. An open without ?engine= starts no full-size loop.
         st = cd._snap_state("cam1")
-        st.update(focus_leave_kill=True, hw_session_fails={"hevc_drm": 2})
         await cd.handle_focus_set(make_mocked_request(
             "POST", "/snap/focus/cam1", match_info={"camera_id": "cam1"}))
         await asyncio.sleep(0)
-        check("X2 classic entry clears a stale leave flag and the hardware failure count",
-              "focus_leave_kill" not in st and "hw_session_fails" not in st)
-        check("X2 ... and starts the full-resolution loop on the main stream",
-              started == [("cam1", True)] and st["task"] is not None)
-
-        # The motion file reads the focus state, which this engine owns.
-        cd._MOTION["cam1"] = {"enabled": True}
-        st["task"].cancel(); await asyncio.sleep(0)
-        started.clear()
-        cd._motion_ensure_loop("cam1")
-        check("X3 classic view on: motion starts no second loop", started == [])
+        check("X2 4.6.0 (C21): entry is the go2rtc engine, no full-size loop",
+              cd._FOCUS_ENGINE == "go2rtc" and started == [], str(started))
         await cd.handle_focus_clear(make_mocked_request("DELETE", "/snap/focus"))
+
+        # The motion file reads the focus state.
+        cd._MOTION["cam1"] = {"enabled": True}
         await cd.handle_focus_set(make_mocked_request(
             "POST", "/snap/focus/cam1?engine=go2rtc", match_info={"camera_id": "cam1"}))
         await asyncio.sleep(0)
@@ -2416,32 +2343,14 @@ async def test_focus_more():
         started.clear()
         cd._motion_ensure_loop("cam1")
         await asyncio.sleep(0)
-        check("X3 live view on: motion restarts the armed camera's thumbnail loop",
+        check("X3 Enhanced View on: motion restarts the armed camera's thumbnail loop",
               started == [("cam1", False)], str(started))
-        for s in cd._SNAP.values():
-            if s.get("task"):
-                s["task"].cancel()
+        for s_ in cd._SNAP.values():
+            if s_.get("task"):
+                s_["task"].cancel()
         await cd.handle_focus_clear(make_mocked_request("DELETE", "/snap/focus"))
         cd._MOTION.clear()
-
-        # Classic leave: the ffmpeg is killed, the learned tier stays.
-        # (3.0.1, C11: the hardware preheater is gone with Fast Stream Start.)
-        cd._SNAP.clear(); started.clear()
-        await cd.handle_focus_set(make_mocked_request(
-            "POST", "/snap/focus/cam1", match_info={"camera_id": "cam1"}))
-        await asyncio.sleep(0)
-        st = cd._SNAP["cam1"]
-        ff = FakeProc(); st["proc"] = ff
-        cd._FOCUS_ADAPTIVE["cam1"] = {"tier_idx": 4, "locked": True, "run_start": 9.0}
-        await cd.handle_focus_clear(make_mocked_request("DELETE", "/snap/focus"))
-        await asyncio.sleep(0); await asyncio.sleep(0)
-        check("X4 classic leave: the full-resolution ffmpeg is killed, the leave flag set",
-              ff.killed and st.get("focus_leave_kill") is True)
-        ada = cd._FOCUS_ADAPTIVE["cam1"]
-        check("X4 ... the learned tier kept, its run timer reset",
-              ada["tier_idx"] == 4 and ada["locked"] is True and ada["run_start"] is None)
-        check("X4 ... focus cleared and the loop cancelled",
-              cd._FOCUSED_CAMERA is None and cd._FOCUS_ENGINE is None and st["task"].cancelled())
+        check("X4 ... focus cleared", cd._FOCUSED_CAMERA is None and cd._FOCUS_ENGINE is None)
         r = await cd.handle_focus_clear(make_mocked_request("DELETE", "/snap/focus"))
         check("X5 leaving with nothing in focus is harmless", r.status == 200)
 
@@ -2496,8 +2405,7 @@ async def run_snap(cid, cam, makers, native_res=False, timeout=15):
     cd._HW_PROBED.set()
     try:
         state = cd._snap_state(cid)
-        task = asyncio.create_task(cd.snap_loop(cid, cd.build_authenticated_url(cam), cam,
-                                                native_res=native_res))
+        task = asyncio.create_task(cd.snap_loop(cid, cd.build_authenticated_url(cam), cam))
         state["task"] = task
         await asyncio.wait_for(task, timeout=timeout)
     finally:
@@ -2508,7 +2416,7 @@ async def run_snap(cid, cam, makers, native_res=False, timeout=15):
 async def test_snapshot_loop():
     print("\n[Y] 3.0.0-rc1.5 the snapshot loop")
     cd._FOCUSED_CAMERA = None; cd._FOCUS_ENGINE = None
-    cd._MOTION.clear(); cd._SNAP.clear(); cd._FOCUS_ADAPTIVE.clear()
+    cd._MOTION.clear(); cd._SNAP.clear()
     cid = "cam1"
     nobody = lambda: cd._snap_last_access.__setitem__(cid, time.monotonic() - 100)
 
@@ -2560,22 +2468,7 @@ async def test_snapshot_loop():
     finally:
         cd.CFG_LOW_LATENCY = real_cfg
 
-    # Y3 Enhanced View (classic): the ladder's first rung, full quality
-    try:
-        cam = camera(stream_width=2560, stream_height=1440)
-        cam["stream_profiles"][0].update(stream_width=2560, stream_height=1440)
-        cd.CAMERAS[cid] = cam; cd._SNAP.clear(); cd._FOCUS_ADAPTIVE.clear(); nobody()
-        cd._FOCUSED_CAMERA, cd._FOCUS_ENGINE = cid, "legacy"
-        launches, _ = await run_snap(cid, cam, [lambda: FakeFfmpeg([jpeg(b"f")])], native_res=True)
-        a = launches[0]
-        check("Y3 classic view: profile 0 uncapped, no scaling, JPEG quality 2, no thread limit",
-              opt(a, "-i") == cd.build_authenticated_url(cam, url=cam["stream_profiles"][0]["url"])
-              and opt(a, "-vf") == "format=yuvj420p" and opt(a, "-q:v") == "2" and "-threads" not in a, str(a))
-        ada = cd._FOCUS_ADAPTIVE[cid]
-        check("Y3 ... the adaptive state is created with its ladder",
-              ada["tier_idx"] == 0 and len(ada["ladder"]) == 62 and ada["run_start"] is not None)
-    finally:
-        cd._FOCUSED_CAMERA = cd._FOCUS_ENGINE = None
+    # Y3 4.6.0 (C21): the classic view's full-size loop is gone (P1, G1)
 
     # Y4 a camera that sends nothing: transport flip at 3, codec cleared at 5
     cam = camera(stream_codec="h264")
@@ -2648,15 +2541,7 @@ async def test_snapshot_loop():
     finally:
         cd.CFG_HW_DECODE = real_hw[0]
 
-    # Y8 the quality ladder
-    lad = cd._build_focus_ladder(camera())
-    check("Y8 ladder: each profile uncapped, then 30 down to 1 fps",
-          len(lad) == 62 and lad[0] == (0, None) and lad[1] == (0, 30) and lad[30] == (0, 1)
-          and lad[31] == (1, None) and lad[-1] == (1, 1))
-    old = {"stream_url": "rtsp://a/1", "sub_stream_url": "rtsp://a/2",
-           "additional_streams": [{"url": "rtsp://a/3"}, {"url": "rtsp://a/1"}]}
-    check("Y8 no profiles: built from the stream URLs, duplicates dropped",
-          len(cd._build_focus_ladder(old)) == 93)
+    # Y8 4.6.0 (C21): the quality ladder is gone (G1)
 
     # Y9 3.0.1 (C11): the removed options are gone from every file
     gone = ("low_fps_mode", "skip_nonref", "limit_threads", "stagger_polling", "fast_stream_start")
@@ -2741,26 +2626,15 @@ async def test_snapshot_loop():
         try:
             st["frame"] = None
             check("Y12 in focus, no picture yet: 204", (await cd.handle_snapshot(snap_req(cid))).status == 204)
-            st.update(frame=jpeg(b"f"), frame_count=7, focus_frame_base=5, zero_frame_streak=1,
-                      current_run_frames=0)
-            cd._FOCUS_ADAPTIVE[cid] = {"tier_idx": 0, "ladder": cd._build_focus_ladder(cd.CAMERAS[cid])}
-            cd.CAMERAS[cid]["stream_profiles"][0].update(stream_width=2560, stream_height=1440)
+            st.update(frame=jpeg(b"f"), frame_count=7)
             h = (await cd.handle_snapshot(snap_req(cid))).headers
-            check("Y12 in focus: frame source, step and frame counts in the headers",
-                  h["X-Frame-Source"] == "focus" and h["X-Step-Res"] == "2560x1440"
-                  and h["X-Step-FPS"] == "uncapped" and h["X-Focus-Frames"] == "2"
-                  and h["X-Stream-Status"] == "connecting" and h["X-Snap-Mode"] == "rtsp", str(dict(h)))
-            st["transport_flip_fired"] = True
-            h = (await cd.handle_snapshot(snap_req(cid))).headers
-            check("Y12 ... after the transport flip: switching_transport",
-                  h["X-Stream-Status"] == "switching_transport")
-            st["http_snap_active"] = True
-            h = (await cd.handle_snapshot(snap_req(cid))).headers
-            check("Y12 ... on HTTP snapshots: http_fallback", h["X-Stream-Status"] == "http_fallback"
-                  and h["X-Snap-Mode"] == "http")
+            check("Y12 in focus: the last picture, its source and count, no classic headers (4.6.0)",
+                  h["X-Frame-Source"] == "focus" and h["X-Frame-Count"] == "7"
+                  and not any(k in h for k in ("X-Step-Res", "X-Step-FPS", "X-Focus-Frames",
+                                               "X-Stream-Status", "X-Snap-Mode", "X-Quality-Switch")),
+                  str(dict(h)))
         finally:
             cd._FOCUSED_CAMERA = None
-            cd._FOCUS_ADAPTIVE.clear()
 
     # Y13 status and log endpoints
     cd._SNAP.clear()
@@ -3737,7 +3611,7 @@ async def test_320():
     check("AC5 C6: the card draws a live player and no still-picture fallback",
           "data-nosnap" in cd._JS and "img.dataset.nosnap" in cd._JS)
     check("AC6 C5: Enhanced View asks for sound; cards stay video only",
-          "el.media = rtcOnly ? 'video' : 'video,audio';" in cd._JS
+          "el.media = (rtcOnly || jpeg) ? 'video' : 'video,audio';" in cd._JS
           and cd._JS.count("el.media = 'video';") == 1)
 
 
@@ -4454,14 +4328,13 @@ async def test_372():
         await asyncio.sleep(1000)
     with _Swap(snap_loop=fake_snap_loop):
         cd.CAMERAS.clear(); cd.CAMERAS["cam1"] = camera()
-        cd._SNAP.clear(); cd._MOTION.clear(); cd._FOCUS_ADAPTIVE.clear()
+        cd._SNAP.clear(); cd._MOTION.clear()
         cd._snap_last_access["cam1"] = time.monotonic() - 664
         await cd.handle_focus_set(make_mocked_request(
             "POST", "/snap/focus/cam1", match_info={"camera_id": "cam1"}))
         await asyncio.sleep(0)
-        check("AK2 B36: a classic view entered after a live card starts with a fresh request time",
-              started == ["cam1"] and time.monotonic() - cd._snap_last_access["cam1"] < 5)
-        cd._SNAP["cam1"]["task"].cancel(); await asyncio.sleep(0)
+        check("AK2 4.6.0 (C21): Enhanced View starts no picture loop for a camera without motion",
+              started == [])
         await cd.handle_focus_clear(make_mocked_request("DELETE", "/snap/focus"))
 
     # B37: equal JPEG sizes in a row
@@ -4820,7 +4693,7 @@ async def test_374():
             cd._GO2RTC_READY = real_ready
         check("AM3 ... the card gets no live stream, tries again later, and says why",
               card["ok"] is False and card["retry"] is True and "power-cycle" in card["reason"], str(card))
-        check("AM3 ... Enhanced View goes to the classic view at once", focus["ok"] is False, str(focus))
+        check("AM3 ... Enhanced View goes to snapshots at once", focus["ok"] is False, str(focus))
         check("AM3 ... the camera list carries the flag for the card's badge",
               cd._safe_cam(ms)["rtsp_stuck"] is True and cd._safe_cam(hik)["rtsp_stuck"] is False
               and "Power-cycle camera" in cd._JS and "cam.rtsp_stuck" in cd._JS)
@@ -4840,10 +4713,10 @@ async def test_374():
                 cd.CAMERAS["ms"] = ms_http
                 cd._SNAP.clear(); cd._HW_PROBED.set()
                 await asyncio.wait_for(cd.snap_loop("ms", cd.build_authenticated_url(ms_http),
-                                                    ms_http, native_res=True), timeout=5)
+                                                    ms_http), timeout=5)
         finally:
             cd.asyncio.create_subprocess_exec = real_create
-        check("AM3 ... the classic view uses HTTP snapshots, with no ffmpeg",
+        check("AM3 ... the picture loop uses HTTP snapshots, with no ffmpeg",
               http_calls == ["ms"] and launches == [], str(launches))
         answers[:] = [False, True]
         for _ in range(60):
@@ -4948,93 +4821,28 @@ async def test_375():
                stream_profiles=[p("rtsp://10.0.0.5:554/a", 3840), p("rtsp://10.0.0.5:554/b", 1920),
                                 p("rtsp://10.0.0.5:554/c", 640), p("http://10.0.0.5/m.jpg", 320, "mjpeg")])
     check("AN3 B51: the largest of the camera's own smaller streams",
-          cd._classic_sub_stream(a) == "rtsp://10.0.0.5:554/b")
+          cd._derived_sub_stream(a) == "rtsp://10.0.0.5:554/b")
     dvr = camera(stream_url="rtsp://10.0.0.6:554/cam/realmonitor?channel=7&subtype=0", stream_profiles=[])
     check("AN3 ... a DVR channel: its subtype=1 stream",
-          cd._classic_sub_stream(dvr) == "rtsp://10.0.0.6:554/cam/realmonitor?channel=7&subtype=1")
+          cd._derived_sub_stream(dvr) == "rtsp://10.0.0.6:554/cam/realmonitor?channel=7&subtype=1")
     rl = camera(manufacturer="Reolink", name="Reolink", stream_url="rtsp://10.0.0.7:554/h264Preview_01_main",
                 stream_profiles=[])
     hik = camera(manufacturer="Hikvision", name="Hikvision", stream_profiles=[])
     check("AN3 ... otherwise the brand table's main/sub pair (Reolink, Hikvision)",
-          cd._classic_sub_stream(rl) == "rtsp://10.0.0.7:554/h264Preview_01_sub"
-          and cd._classic_sub_stream(hik) == "rtsp://10.0.0.33:554/Streaming/Channels/102",
-          f"{cd._classic_sub_stream(rl)} {cd._classic_sub_stream(hik)}")
+          cd._derived_sub_stream(rl) == "rtsp://10.0.0.7:554/h264Preview_01_sub"
+          and cd._derived_sub_stream(hik) == "rtsp://10.0.0.33:554/Streaming/Channels/102",
+          f"{cd._derived_sub_stream(rl)} {cd._derived_sub_stream(hik)}")
     gv = camera(manufacturer="GeoVision", name="GeoVision", stream_url="rtsp://10.0.0.8:554/CH001.sdp",
                 stream_profiles=[])
     check("AN3 ... no switch when the table's second path is not a sub-stream (another channel)",
-          cd._classic_sub_stream(gv) is None, str(cd._classic_sub_stream(gv)))
-    check("AN3 ... the camera list says whether the switch exists",
-          cd._safe_cam(a)["quality_switch"] is True and cd._safe_cam(gv)["quality_switch"] is False)
+          cd._derived_sub_stream(gv) is None, str(cd._derived_sub_stream(gv)))
+    check("AN3 4.6.0 (C21): the camera list no longer carries the Quality Switch flag",
+          "quality_switch" not in cd._safe_cam(a))
 
-    # B51: falling behind
-    check("AN4 B51: under 80% of the stream's rate is falling behind",
-          cd._classic_lagging(45, 10.0, 7) is True and cd._classic_lagging(60, 10.0, 7) is False
-          and cd._classic_lagging(10, 10.0, 0) is False)
-
-    # B51: the classic view's modes
-    cid = "lorex7"
-    lx = camera(id=cid, stream_url="rtsp://10.0.0.6:554/cam/realmonitor?channel=7&subtype=0",
-                stream_codec="hevc", stream_width=3840, stream_fps=7,
-                stream_profiles=[{"url": "rtsp://10.0.0.6:554/cam/realmonitor?channel=7&subtype=0",
-                                  "stream_codec": "hevc", "stream_width": 3840, "stream_fps": 7}])
-    cd.CAMERAS.clear(); cd.CAMERAS[cid] = lx
-    real_hw = cd.CFG_HW_DECODE
-    cd.CFG_HW_DECODE = False
-    try:
-        cd._SNAP.clear(); cd._FOCUS_ADAPTIVE.clear()
-        cd._FOCUSED_CAMERA = cid
-        cd._snap_last_access[cid] = time.monotonic()
-        launches, _ = await run_snap(cid, lx, [
-            lambda: (cd._snap_last_access.__setitem__(cid, time.monotonic() - 100),
-                     FakeFfmpeg([jpeg(b"k")]))[1]], native_res=True)
-        a0 = launches[0]
-        check("AN5 B51: a 3840-wide H.265 classic view in software starts keyframes only, full size",
-              opt(a0, "-skip_frame") == "nokey" and "subtype=0" in opt(a0, "-i")
-              and cd._SNAP[cid].get("classic_mode") == "keyframes", str(a0))
-        lx["classic_smooth"] = True
-        cd._SNAP.clear(); cd._FOCUS_ADAPTIVE.clear()
-        cd._snap_last_access[cid] = time.monotonic()
-        launches, _ = await run_snap(cid, lx, [
-            lambda: (cd._snap_last_access.__setitem__(cid, time.monotonic() - 100),
-                     FakeFfmpeg([jpeg(b"s")]))[1]], native_res=True)
-        a1 = launches[0]
-        check("AN5 ... the Quality Switch on: the sub-stream, every picture",
-              "subtype=1" in opt(a1, "-i") and "-skip_frame" not in a1
-              and cd._SNAP[cid].get("classic_mode") == "smooth", str(a1))
-    finally:
-        cd.CFG_HW_DECODE = real_hw
-        cd._FOCUSED_CAMERA = None
-
-    # B51: the switch endpoint and its header
-    cd._SNAP.clear()
-    with _Swap(save_cameras=lambda: None):
-        r = await cd.api_quality_switch(make_mocked_request(
-            "POST", f"/api/cameras/{cid}/quality_switch", match_info={"camera_id": cid}))
-    check("AN6 B51: the switch needs a JSON body", r.status == 400)
-
-    class JReq:
-        match_info = {"camera_id": "gv"}
-
-        async def json(self):
-            return {"smooth": True}
-    cd.CAMERAS["gv"] = gv
-    with _Swap(save_cameras=lambda: None):
-        r = await cd.api_quality_switch(JReq())
-    check("AN6 ... a camera with no sub-stream cannot switch on", r.status == 400)
-    st = cd._snap_state(cid)
-    st.update(frame=jpeg(b"f"), frame_time=time.monotonic(), classic_mode="keyframes")
-    lx["classic_smooth"] = False
-    cd._FOCUSED_CAMERA = cid
-    try:
-        h = (await cd.handle_snapshot(make_mocked_request("GET", f"/snapshot/{cid}",
-                                                          match_info={"camera_id": cid}))).headers
-    finally:
-        cd._FOCUSED_CAMERA = None
-    check("AN6 ... the classic view's answer offers the switch and names the mode",
-          h["X-Quality-Switch"] == "off" and h["X-Step-FPS"] == "keyframes only", str(dict(h)))
-    check("AN6 ... the page shows the toggle with its text only when offered",
-          "Quality Switch" in cd._JS and "Switch to a lower resolution but smoother video stream" in cd._JS
-          and "X-Quality-Switch" in cd._JS)
+    check("AN4 4.6.0 (C21): the classic view's Quality Switch is gone",
+          not hasattr(cd, "_classic_lagging") and not hasattr(cd, "api_quality_switch")
+          and "quality_switch" not in repo_source() and "X-Quality-Switch" not in cd._JS
+          and "setQualitySwitch" not in cd._JS and "_startFocusPoll" not in cd._JS)
     cd._SNAP.clear(); cd.CAMERAS.clear()
 
 
@@ -5090,24 +4898,6 @@ async def test_375_rc2():
           and src.count("_scan_restore_removed(ip, saved, _open_port_set(host))") == 2)
     check("AO4 ... the start-up check waits out the brand cooldown before its RTSP request",
           'f"verify {cam.get(\'name\', ip)}")' in src)
-
-    # Quality Switch says when its stream fails
-    cid = "msq"
-    cam = camera(id=cid, ip="10.0.0.22", stream_url="rtsp://10.0.0.22:554/11", classic_smooth=True,
-                 stream_profiles=[{"url": "rtsp://10.0.0.22:554/11", "stream_width": 3840},
-                                  {"url": "rtsp://10.0.0.22:554/12", "stream_width": 1280}])
-    cd.CAMERAS.clear(); cd.CAMERAS[cid] = cam; cd._SNAP.clear()
-    st = cd._snap_state(cid)
-    st.update(frame=jpeg(b"f"), frame_time=time.monotonic(), smooth_failed=True)
-    cd._FOCUSED_CAMERA = cid
-    try:
-        h = (await cd.handle_snapshot(make_mocked_request("GET", f"/snapshot/{cid}",
-                                                          match_info={"camera_id": cid}))).headers
-    finally:
-        cd._FOCUSED_CAMERA = None
-    check("AO5 the Quality Switch reports a sub-stream that gave no picture",
-          h["X-Quality-Switch"] == "failed" and "gave no picture, so this view stays at full size" in cd._JS)
-    cd._SNAP.clear(); cd.CAMERAS.clear()
 
     # B53 through the real scan: a known camera and a removed one are not probed
     probed = []
@@ -5739,8 +5529,7 @@ async def test_381():
             return self.returncode
 
     async def fake_exec(*a, **k):
-        starts.append(a)
-        cd._FOCUSED_CAMERA = None                     # the user leaves after one start
+        starts.append((time.monotonic(), a))
         return Proc()
 
     async def fake_wait(ip_, secs, label=""):
@@ -5754,16 +5543,21 @@ async def test_381():
     cd._GO2RTC_READY = True
     cd._RELAY_FAILS.pop(cid, None)
     cd.CAMERAS.clear(); cd.CAMERAS[cid] = cam
-    cd._FOCUSED_CAMERA = cid
+    cd._FOCUSED_CAMERA = None
     cd._snap_last_access[cid] = time.monotonic()
     cd._HW_PROBED.set()
     t0 = time.monotonic()
     try:
         with _Swap(_throttle_wait_if_needed=fake_wait, _go2rtc_relay=fake_relay):
-            await asyncio.wait_for(cd.snap_loop(cid, cam["stream_url"], cam, native_res=True), timeout=20)
-        took = time.monotonic() - t0
+            # 4.6.0 (C21): the card's loop; watch it until its second start
+            task = asyncio.create_task(cd.snap_loop(cid, cam["stream_url"], cam))
+            while len(starts) < 2 and time.monotonic() - t0 < 8:
+                await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.sleep(0)
         check("AQ6 B61: through go2rtc, a gated camera's ffmpeg start does not wait the brand cooldown",
-              len(starts) == 1 and waits == [], f"starts={len(starts)} waits={waits}")
+              len(starts) >= 1 and waits == [], f"starts={len(starts)} waits={waits}")
+        took = (starts[1][0] - starts[0][0]) if len(starts) >= 2 else 99
         check("AQ6 ... and a failed run restarts after the normal back-off, not the 5 s floor",
               took < 4.5, f"{took:.1f}s")
     except asyncio.TimeoutError:
@@ -7988,18 +7782,15 @@ async def test_431():
         cd.CAMERAS["ms"] = ms
         check("BB5 B98 software decode takes the sub-stream; a hardware decoder for another codec does not",
               sw and st.get("card_sub_run") is True and hw is None)
-        S._card_sub_gave_nothing("ms", st, 12, False)
+        S._card_sub_gave_nothing("ms", st, 12)
         after_frames = st.get("card_sub_failed")
-        S._card_sub_gave_nothing("ms", st, 0, True)
-        after_focus = st.get("card_sub_failed")
-        S._card_sub_gave_nothing("ms", st, 0, False)
-        check("BB5 ... a sub-stream run with no picture: the main stream from then on (not after pictures, "
-              "not for Enhanced View)",
-              not after_frames and not after_focus and st.get("card_sub_failed") is True
+        S._card_sub_gave_nothing("ms", st, 0)
+        check("BB5 ... a sub-stream run with no picture: the main stream from then on (not after pictures)",
+              not after_frames and st.get("card_sub_failed") is True
               and S._card_snap_choice("ms", ms, st, "sw") is None and st["card_sub_run"] is False)
         snap_src = Path(S.__file__).read_text(encoding="utf-8")
         check("BB5 ... the card's ffmpeg run uses the choice, before the 4K keyframe rule",
-              snap_src.index("elif card_sub := _card_snap_choice(") < snap_src.index("elif is_hevc and stream_w >= 3840:"))
+              snap_src.index("if card_sub := _card_snap_choice(") < snap_src.index("elif is_hevc and stream_w >= 3840:"))
     finally:
         G.LOGIN_CHECKS.discard("ms")
         cd._GO2RTC_READY = ready
