@@ -238,6 +238,13 @@ The classic engine (snapshot loop, adaptive ladder, Adaptive Quality) stays as t
 
 - Remove it once no camera or browser needs the fallback.
 
+**Done in 4.6.0 (2026-12-11).** CrystalHeeler found the 4.5.0 wording meaningless: MJPEG is the ESP32 boards' full quality, the browser plays it, and nothing should be converted.
+
+- Measured on test system B: go2rtc 1.9.14 passed a CamProxy board's RTSP MJPEG to its WebSocket in mjpeg mode (about 3 pictures a second, 17 KB each) once its mjpeg module was on; AnyCam's config had left that module out, so go2rtc ignored the request and sent nothing.
+- Enhanced View and cards ask for mjpeg mode when the stream is MJPEG; each picture becomes the player's poster, counted for the first frame, the rate and the size.
+- Removed: native_res snap_loop, the adaptive ladder, B51 Quality Switch and its endpoint, adaptive_quality, the X-Step/X-Focus/X-Stream headers.
+- Last resort, only for H.265 a browser cannot play with no H.264 stream: the card's snapshots, labelled "Snapshots".
+
 ## D11: AnyCam's detections and controls as Home Assistant entities
 
 *Requested 6 Dec 2026 in 4.3.1 by CrystalHeeler. Status then: Ready.*

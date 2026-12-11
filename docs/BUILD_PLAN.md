@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 11 December 2026. Store version: 4.5.0 (C37, automatic quality in Enhanced View; published 11 Dec). Next: 4.6.0 (C21, Basic quality removed). B104 waits on CrystalHeeler.
+**Compiled:** Updated 11 December 2026. Store version: 4.6.0 (C21, the classic engine removed; MJPEG plays directly; published 11 Dec). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,7 +9,7 @@
 
 ## Next up: the 4.4.3 field check, then the field test
 
-0. **Published 11 Dec 2026:** 4.5.0 (C37, automatic quality; the Live menu removed, C36). Building 4.6.0: C21.
+0. **Published 11 Dec 2026:** 4.5.0 (C37, automatic quality; C36) and 4.6.0 (C21, classic engine removed; MJPEG plays directly).
 1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
@@ -59,7 +59,6 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 |---|---|---|---|---|---|
 | C23 | You | **Storage tab revamp** | Requested 05 Oct 2026 in 3.7.0-rc2.0 by CrystalHeeler | CrystalHeeler wants a larger revamp; details to follow. On an upright phone the file names are hidden. | • CrystalHeeler sends the list. • A design talk before any code. |
 | C25 | Later | **A better on/off switch for Remote Storage** | Requested 05 Oct 2026 in 3.7.0-rc2.0 by CrystalHeeler | "Do not upload" on each camera is an awkward way to turn Remote Storage off. | An "Enable remote storage" switch. |
-| C21 | Ready | **Remove the classic engine (Basic quality)** | Discovered 04 Oct 2026 in 3.1.0-rc1.0 from the code | The Pi decodes and re-encodes as JPEG for MJPEG cameras and browsers without H.265. Heavy and choppy. | • 4.6.0 (CrystalHeeler, 2026-12-11): MJPEG through go2rtc's player. • H.265 without browser support: a message. |
 ## D. Discovery and device support
 
 | # | Status | Item | Discovered | Problem | Solution(s) |
@@ -82,6 +81,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| Remove the classic engine (C21) | This plan, C21 | 4.6.0 (published 2026-12-11): MJPEG plays through go2rtc's mjpeg mode in Enhanced View and cards; the full-size decode, ladder, Quality Switch and adaptive_quality removed; snapshots only for unplayable H.265. Tests P0, G1, AN4, [Q], C21 page checks |
 | Automatic quality in Enhanced View (C37; C3 brought back) | CrystalHeeler, 2026-12-11: label by quality, step down after 10-20 s of poor video, back up on recovery, a manual menu | 4.5.0 (published 2026-12-11): the camera's streams are the levels; 10 poor seconds in 15 step down; 60 s steady steps up, the wait doubling to 10 min after a failed try; the Quality menu per camera and browser; LIVE-QUALITY log lines. Tests C37 in test_page.mjs, AY6 |
 | Remove the Live choice and the automatic switch (C36) | This plan, C36 | 4.5.0 (published 2026-12-11): the Live menu (C35) and its 12-hour MSE switch are gone; the Quality menu replaces it. Test AY5, C36 page check |
 | The scan missed slow WiFi cameras, ESP32 boards (B108) | Found 2026-12-10 on Test System B after a fresh install | 4.4.5 (published 2026-12-10): -Pn on the focused and broad port scans; the sweep still finds live hosts. Tests GG1 to GG3 |

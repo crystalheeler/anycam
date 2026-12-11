@@ -122,8 +122,8 @@ const calls = {toast: [], poll: [], fetch: []};
 Object.assign(globalThis, {
   BASE: '/api/hassio_ingress/TOKEN',
   showToast: (m, e) => calls.toast.push([m, !!e]),
-  // Faithful to the real _startFocusPoll, whose first line sets _focusCamId.
-  _startFocusPoll: (id) => { vm.runInThisContext('_focusCamId = ' + JSON.stringify(id));
+  // Faithful to the real _startFocusBasic, whose first line sets _focusCamId.
+  _startFocusBasic: (id) => { vm.runInThisContext('_focusCamId = ' + JSON.stringify(id));
                              calls.poll.push(id); return Promise.resolve(); },
   displayName: c => c.name,
   esc: s => String(s).replace(/</g, '&lt;'),
@@ -361,12 +361,18 @@ check('info bar shows resolution and fps', DOM['focus-info'].innerHTML.includes(
 console.log('\n[C37] automatic quality');
 {
   const raw = [{profile: 0, width: 2560, height: 1440, codec: 'hevc'},
-               {profile: 1, width: 704, height: 480, codec: 'h264'},
-               {profile: 2, width: 640, height: 480, codec: 'mjpeg'}];
+               {profile: 1, width: 704, height: 480, codec: 'h264'}];
   const lv = g(`_qualityLevels(${JSON.stringify(raw)})`);
-  check('C37 levels: best first, High and Low, MJPEG left out (Basic quality)',
+  check('C37 levels: best first, High and Low',
         lv.length === 2 && lv[0].name === 'High' && lv[1].name === 'Low'
         && g('_qualityLabel')(lv[1]) === 'Low · 704x480', JSON.stringify(lv));
+  // 4.6.0 (C21): an MJPEG stream is a level; the browser shows its pictures as they come
+  const lvj = g(`_qualityLevels([{profile: 0, width: 1600, height: 1200, codec: 'mjpeg'}])`);
+  check('C21 an MJPEG camera: its stream is a level, named Full',
+        lvj.length === 1 && lvj[0].name === 'Full' && lvj[0].codec === 'mjpeg', JSON.stringify(lvj));
+  check('C21 ... an MJPEG picture counts as a frame; none yet does not',
+        g('_videoHasFrame({anycamJpeg: {frames: 1}})') === true
+        && g('_videoHasFrame({anycamJpeg: {frames: 0}, videoWidth: 0})') === false);
   globalThis.__noH265 = true; g('_h265Support = null');
   const lv1 = g(`_qualityLevels(${JSON.stringify(raw.slice(0, 2))})`);
   globalThis.__noH265 = false; g('_h265Support = null');
@@ -530,7 +536,7 @@ console.log('\n[T] escaping camera values in click handlers (B4)');
   check("esc() also escapes single quotes", __esc("a'b") === 'a&#39;b');
   check('no card button pastes a camera value between quotes any more',
         !/\\'' \+ cam\./.test(page) && !page.includes("name.replace(/'/g"));
-  check('classic info bar escapes the camera name', page.includes('const name   = esc(displayName(cam));'));
+  check('snapshot info bar escapes the camera name', page.includes('const name = esc(displayName(cam));'));
   check('IP now in the Identity table, escaped there',
         page.includes("rows.push(['IP address', cam.ip])") && page.includes("esc(v) + '</td></tr>'"));
 }
@@ -736,22 +742,20 @@ console.log('\n[S] live cards');
   document.querySelector = origQS; document.getElementById = origGet; document.createElement = origCreate;
 }
 
-// ── classic engine: loading gate ─────────────────────────────────────────────
-console.log('\n[Q] classic view loading gate');
-const snap = {focusFrames: '0', status: 'ok', mode: 'rtsp', count: 1};
+// ── 4.6.0 (C21): Basic quality, the card's pictures ─────────────────────────
+console.log('\n[Q] Basic quality (4.6.0)');
+const snap = {count: 1};
 const posts = [];
 Object.assign(globalThis, {
   cameras: [{id: 'cam2', name: 'Oak', status: 'ready', stream_codec: 'h264'}],
-  CFG_ADAPTIVE_QUALITY: true,
   performance: {now: () => now},
   URL: {createObjectURL: () => 'blob:x', revokeObjectURL() {}},
   _snapErrors: {},
   fetch: async (url, opts) => {
-    if (url.includes('/api/go2rtc/focus/')) return {json: async () => ({ok: false, reason: 'test: classic'})};
+    if (url.includes('/api/go2rtc/focus/')) return {json: async () => ({ok: false, reason: 'test: basic'})};
     if (url.includes('/snapshot/')) {
-      const h = {'X-Frame-Count': String(snap.count), 'X-Focus-Frames': snap.focusFrames,
-                 'X-Stream-Status': snap.status, 'X-Snap-Mode': snap.mode,
-                 'X-Step-Res': '1280x720', 'X-Step-FPS': 'uncapped'};
+      posts.push([url, 'GET']);
+      const h = {'X-Frame-Count': String(snap.count)};
       return {ok: true, status: 200, headers: {get: k => h[k] ?? null}, blob: async () => 'B'};
     }
     posts.push([url, opts && opts.method]);
@@ -764,26 +768,25 @@ const img = DOM['focus-img'];
 async function pump(n) { for (let i = 0; i < n; i++) { advance(60); await flush(); await flush(); } }
 await g("openFocus('cam2')");
 await pump(3);
-check('classic: loading message shown while only the thumbnail exists', loading() === 'block');
-check('classic: picture hidden meanwhile', img.style.visibility === 'hidden');
-check('classic: server told to enter focus', posts.some(p => p[0].endsWith('/snap/focus/cam2') && p[1] === 'POST'));
-snap.status = 'connecting'; snap.count = 2;
-await pump(3);
-check("classic: 'connecting' goes into the loading message",
-      DOM['focus-loading-note'].textContent === 'Still connecting to the camera');
-check('classic: no warning box over the loading message', DOM['focus-warning'].style.display !== 'flex');
-snap.status = 'ok'; snap.focusFrames = '1'; snap.count = 3;
-await pump(3);
-check('classic: first frame of this session hides the loading message', loading() === 'none');
-check('classic: picture shown', img.style.visibility === '');
-check('classic: frame drawn', img.src === 'blob:x');
-snap.focusFrames = '0'; snap.count = 4;
-await pump(3);
-check('classic: a later restart does not bring the loading message back', loading() === 'none');
-snap.status = 'connecting';
-await pump(2);
-check("classic: after the first frame, 'connecting' uses the warning box as before",
-      DOM['focus-warning'].style.display === 'flex');
+check('basic: loading message shown until the first picture loads', loading() === 'block');
+check('basic: picture hidden meanwhile', img.style.visibility === 'hidden');
+check('basic: the add-on is told to leave focus mode, so the card loop serves the camera',
+      posts.some(p => p[0].endsWith('/snap/focus') && p[1] === 'DELETE')
+      && !posts.some(p => /\/snap\/focus\/cam2/.test(p[0])));
+check("basic: polls the card's picture, not the old focus picture",
+      posts.some(p => /\/snapshot\/cam2\?t=\d+$/.test(p[0])) && !posts.some(p => /focus=1/.test(p[0])));
+check('basic: frame drawn', img.src === 'blob:x');
+img.naturalWidth = 640; img.naturalHeight = 360;
+if (typeof img.onload === 'function') img.onload();
+check('basic: first picture hides the loading message and shows the picture',
+      loading() === 'none' && img.style.visibility === '');
+snap.count = 2;
+await pump(20);
+check('snapshots: info bar says Snapshots, with the picture size',
+      /<b>Snapshots:<\/b> 640x360/.test(DOM['focus-info'].innerHTML), DOM['focus-info'].innerHTML);
+check('basic: the classic engine is gone from the page code',
+      ['_startFocusPoll', 'setQualitySwitch', '_qualitySwitch', 'CFG_ADAPTIVE_QUALITY']
+        .every(f => g('typeof ' + f) === 'undefined'));
 await g('closeFocus()');
 check('close: loading hidden and picture visibility reset',
       loading() === 'none' && img.style.visibility === '');
@@ -898,7 +901,7 @@ check('C10 readable text for the H.265 error',
 check('C10 the message names Chrome or Edge', /Chrome or Edge/.test(g('_h265Help()')));
 check('B111 an MJPEG camera is not called H.265 when the browser lists H265',
       g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:JPEG => video:VP8, video:VP9, video:H264, video:AV1, video:H265, audio:OPUS')")
-        === 'this camera sends MJPEG video, which the browser player cannot play');
+        === "go2rtc could not pass this camera's MJPEG stream through");
 check('B111 an H.265 camera is still named, with the browser list after =>',
       g("_readableLiveError('webrtc/offer: streams: codecs not matched: video:H265 => video:VP8, video:H264')")
         === 'this browser cannot play H.265 video');
@@ -926,8 +929,8 @@ check('B111 another camera codec gives the general text',
   calls.toast.length = 0; session++; g('_focusSession = ' + session);
   const camNo = {id: 'cam9', name: 'X', stream_profiles: [{stream_codec: 'hevc'}]};
   const r2 = await g(`_go2rtcTryFocus('cam9', ${JSON.stringify(camNo)}, ${session})`);
-  check('C10 ... no H.264 stream: Basic quality, with the plain message',
-        r2 === false && calls.toast.some(t => /cannot play H\.265/.test(t[0]) && /Basic quality/.test(t[0]) && t[1] === true));
+  check('C10 ... no H.264 stream: snapshots, with the plain message',
+        r2 === false && calls.toast.some(t => /cannot play H\.265/.test(t[0]) && /snapshots/.test(t[0]) && t[1] === true));
   globalThis.fetch = realFetch;
 }
 globalThis.__noH265 = false; g('_h265Support = null');
@@ -1380,7 +1383,7 @@ console.log('\n[3.9.0] cards stay paused behind Enhanced View (B81), playback nu
   check('C36 no Live menu: both players use WebRTC with MSE as the player\'s own fallback',
         !page.includes('liveModeNow') && !page.includes('_liveAutoCheck')
         && page.includes("const LIVE_MODE = 'webrtc,mse';")
-        && page.includes("el.mode  = rtcOnly ? 'webrtc' : LIVE_MODE;") && page.includes('el.mode  = LIVE_MODE;')
+        && page.includes("el.mode  = jpeg ? 'mjpeg' : rtcOnly ? 'webrtc' : LIVE_MODE;") && page.includes("el.mode  = /jpe?g/i.test(String(info.codec || camC.stream_codec || '')) ? 'mjpeg' : LIVE_MODE;")
         && page.includes("localStorage.removeItem('anycam-live-mode')"));
   check('C35 MSE jumps to the live edge when more than 2 s behind, and the jump counts as a poor second (C37)',
         page.includes('const LIVE_BEHIND_MAX_S = 2.0;')

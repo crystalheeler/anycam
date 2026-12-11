@@ -158,21 +158,20 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <p class="eyebrow">AnyCam · Home Assistant add-on</p>
 <h1>AnyCam Build Plan</h1>
 <p class="meta">the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.</p>
-<p class="meta"><span class="mono">Updated 11 December 2026. Store version: 4.5.0 (C37, automatic quality in Enhanced View; published 11 Dec). Next: 4.6.0 (C21, Basic quality removed). B104 waits on CrystalHeeler. · 17 open · 222 done</span></p>
+<p class="meta"><span class="mono">Updated 11 December 2026. Store version: 4.6.0 (C21, the classic engine removed; MJPEG plays directly; published 11 Dec). B104 waits on CrystalHeeler. · 16 open · 223 done</span></p>
 </header>
 <nav class="bars" aria-label="Open items per group">
 <a class="bar g-a" style="--n:0" href="#group-a" title="Field tests: 0 open"><b>A · 0</b><span>Field tests</span></a>
 <a class="bar g-b" style="--n:11" href="#group-b" title="Bugs: 11 open"><b>B · 11</b><span>Bugs</span></a>
-<a class="bar g-c" style="--n:3" href="#group-c" title="Video and recording: 3 open"><b>C · 3</b><span>Video and recording</span></a>
+<a class="bar g-c" style="--n:2" href="#group-c" title="Video and recording: 2 open"><b>C · 2</b><span>Video and recording</span></a>
 <a class="bar g-d" style="--n:2" href="#group-d" title="Discovery and device support: 2 open"><b>D · 2</b><span>Discovery and device support</span></a>
 <a class="bar g-e" style="--n:0" href="#group-e" title="Code health: 0 open"><b>E · 0</b><span>Code health</span></a>
 <a class="bar g-f" style="--n:1" href="#group-f" title="Release engineering: 1 open"><b>F · 1</b><span>Release engineering</span></a>
 </nav><p class="bars-cap">Each bar is one group; its width is the number of open items.</p>
 <div class="filters" role="group" aria-label="Filter by status">
-<button type="button" class="chip" data-filter="all" aria-pressed="true">All <span class="n">17</span></button>
+<button type="button" class="chip" data-filter="all" aria-pressed="true">All <span class="n">16</span></button>
 <button type="button" class="chip st-You" data-filter="You" aria-pressed="false"><span class="dot"></span>Waiting on you <span class="n">6</span></button>
 <button type="button" class="chip st-Discuss" data-filter="Discuss" aria-pressed="false"><span class="dot"></span>Discuss first <span class="n">3</span></button>
-<button type="button" class="chip st-Ready" data-filter="Ready" aria-pressed="false"><span class="dot"></span>Ready to build <span class="n">1</span></button>
 <button type="button" class="chip st-Later" data-filter="Later" aria-pressed="false"><span class="dot"></span>Later <span class="n">7</span></button>
 </div>
 <div class="top" data-all-only>
@@ -185,7 +184,7 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <li class="g-c"><span class="id">C23</span><span class="t"><a href="#C23">Storage tab revamp</a></span><span class="x">CrystalHeeler sends the list.; A design talk before any code.</span></li>
 </ul></div>
 <div class="panel"><h2>Next up: the 4.4.3 field check, then the field test</h2><ol class="order">
-<li><span><strong>Published 11 Dec 2026:</strong> 4.5.0 (<a href="#C37">C37</a>, automatic quality; the Live menu removed, <a href="#C36">C36</a>). Building 4.6.0: <a href="#C21">C21</a>.</span></li>
+<li><span><strong>Published 11 Dec 2026:</strong> 4.5.0 (<a href="#C37">C37</a>, automatic quality; <a href="#C36">C36</a>) and 4.6.0 (<a href="#C21">C21</a>, classic engine removed; MJPEG plays directly).</span></li>
 <li><span><strong>4.4.3 check (CrystalHeeler):</strong> Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.</span></li>
 <li><span><strong>B104 (CrystalHeeler):</strong> compare channel 8's main-stream settings in the DVR with channel 2's.</span></li>
 <li><span><strong>Field test (CrystalHeeler):</strong> still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.</span></li>
@@ -211,10 +210,9 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <article class="card" id="B95" data-status="Later"><div class="ctop"><span class="id">B95</span><span class="pill st-Later">Later</span><span class="prio">Priority</span></div><h3>go2rtc hides the add-on's 172.16/12 address</h3><p class="found">Discovered 31 Oct 2026 in 4.2.0 running on Test System A</p><dl><dt>Problem</dt><dd>go2rtc drops every 172.16/12 address from its offer. A VPN on the Pi with such an address then gets no direct video. No such VPN runs on the Pis now.</dd><dt>Solution(s)</dt><dd>Give go2rtc each such address as a fixed candidate.</dd></dl></article>
 </div></section>
 <section class="group g-c" id="group-c">
-<div class="ghead"><span class="gl">C</span><h2>Video and recording</h2><span class="gcount">3 open</span></div><div class="cards">
+<div class="ghead"><span class="gl">C</span><h2>Video and recording</h2><span class="gcount">2 open</span></div><div class="cards">
 <article class="card" id="C23" data-status="You"><div class="ctop"><span class="id">C23</span><span class="pill st-You">Waiting on you</span><span class="prio">Priority</span></div><h3>Storage tab revamp</h3><p class="found">Requested 05 Oct 2026 in 3.7.0-rc2.0 by CrystalHeeler</p><dl><dt>Problem</dt><dd>CrystalHeeler wants a larger revamp; details to follow. On an upright phone the file names are hidden.</dd><dt>Solution(s)</dt><dd><ul><li>CrystalHeeler sends the list.</li><li>A design talk before any code.</li></ul></dd></dl></article>
 <article class="card" id="C25" data-status="Later"><div class="ctop"><span class="id">C25</span><span class="pill st-Later">Later</span><span class="prio">Priority</span></div><h3>A better on/off switch for Remote Storage</h3><p class="found">Requested 05 Oct 2026 in 3.7.0-rc2.0 by CrystalHeeler</p><dl><dt>Problem</dt><dd>"Do not upload" on each camera is an awkward way to turn Remote Storage off.</dd><dt>Solution(s)</dt><dd>An "Enable remote storage" switch.</dd></dl></article>
-<article class="card" id="C21" data-status="Ready"><div class="ctop"><span class="id">C21</span><span class="pill st-Ready">Ready to build</span><span class="prio">Priority</span></div><h3>Remove the classic engine (Basic quality)</h3><p class="found">Discovered 04 Oct 2026 in 3.1.0-rc1.0 from the code</p><dl><dt>Problem</dt><dd>The Pi decodes and re-encodes as JPEG for MJPEG cameras and browsers without H.265. Heavy and choppy.</dd><dt>Solution(s)</dt><dd><ul><li>4.6.0 (CrystalHeeler, 2026-12-11): MJPEG through go2rtc's player.</li><li>H.265 without browser support: a message.</li></ul></dd></dl></article>
 </div></section>
 <section class="group g-d" id="group-d">
 <div class="ghead"><span class="gl">D</span><h2>Discovery and device support</h2><span class="gcount">2 open</span></div><div class="cards">
@@ -228,8 +226,9 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <div class="ghead"><span class="gl">F</span><h2>Release engineering</h2><span class="gcount">1 open</span></div><div class="cards">
 <article class="card" id="F11" data-status="Discuss"><div class="ctop"><span class="id">F11</span><span class="pill st-Discuss">Discuss first</span><span class="prio">Priority</span></div><h3>Home Assistant cannot update one rc to the next</h3><p class="found">Discovered 25 Oct 2026 in 3.9.0-rc2.0 on a store install</p><dl><dt>Problem</dt><dd>Home Assistant cannot read "rc2.0", so it greys the Update button between two rc builds. The Supervisor command still updates.</dd><dt>Solution(s)</dt><dd><ul><li>Now: update with the Supervisor command.</li><li>Or change the rc format to "rcN" (CrystalHeeler's decision).</li><li>A release-gate check of Home Assistant's version order.</li></ul></dd></dl></article>
 </div></section>
-<section data-all-only id="done"><div class="ghead" style="--g:var(--st-ready-fg)"><h2>Done</h2><span class="gcount">222 items off the older lists</span></div>
+<section data-all-only id="done"><div class="ghead" style="--g:var(--st-ready-fg)"><h2>Done</h2><span class="gcount">223 items off the older lists</span></div>
 <div class="done-wrap"><table><thead><tr><th>Item</th><th>Where it was listed</th><th>Evidence</th></tr></thead><tbody>
+<tr><td><span class="tick">✓</span>Remove the classic engine (C21)</td><td>This plan, C21</td><td>4.6.0 (published 2026-12-11): MJPEG plays through go2rtc's mjpeg mode in Enhanced View and cards; the full-size decode, ladder, Quality Switch and adaptive_quality removed; snapshots only for unplayable H.265. Tests P0, G1, AN4, [Q], C21 page checks</td></tr>
 <tr><td><span class="tick">✓</span>Automatic quality in Enhanced View (C37; C3 brought back)</td><td>CrystalHeeler, 2026-12-11: label by quality, step down after 10-20 s of poor video, back up on recovery, a manual menu</td><td>4.5.0 (published 2026-12-11): the camera's streams are the levels; 10 poor seconds in 15 step down; 60 s steady steps up, the wait doubling to 10 min after a failed try; the Quality menu per camera and browser; LIVE-QUALITY log lines. Tests C37 in test_page.mjs, AY6</td></tr>
 <tr><td><span class="tick">✓</span>Remove the Live choice and the automatic switch (C36)</td><td>This plan, C36</td><td>4.5.0 (published 2026-12-11): the Live menu (C35) and its 12-hour MSE switch are gone; the Quality menu replaces it. Test AY5, C36 page check</td></tr>
 <tr><td><span class="tick">✓</span>The scan missed slow WiFi cameras, ESP32 boards (B108)</td><td>Found 2026-12-10 on Test System B after a fresh install</td><td>4.4.5 (published 2026-12-10): -Pn on the focused and broad port scans; the sweep still finds live hosts. Tests GG1 to GG3</td></tr>
