@@ -370,6 +370,8 @@ console.log('\n[C37] automatic quality');
   const lvj = g(`_qualityLevels([{profile: 0, width: 1600, height: 1200, codec: 'mjpeg'}])`);
   check('C21 an MJPEG camera: its stream is a level, named Full',
         lvj.length === 1 && lvj[0].name === 'Full' && lvj[0].codec === 'mjpeg', JSON.stringify(lvj));
+  check('B112 a codec AnyCam does not know: MJPEG is the player\'s last try; a known one: no MJPEG',
+        g("_liveModeFor('')") === 'webrtc,mse,mjpeg' && g("_liveModeFor('h264')") === 'webrtc,mse');
   check('C21 ... an MJPEG picture counts as a frame; none yet does not',
         g('_videoHasFrame({anycamJpeg: {frames: 1}})') === true
         && g('_videoHasFrame({anycamJpeg: {frames: 0}, videoWidth: 0})') === false);
@@ -1383,7 +1385,8 @@ console.log('\n[3.9.0] cards stay paused behind Enhanced View (B81), playback nu
   check('C36 no Live menu: both players use WebRTC with MSE as the player\'s own fallback',
         !page.includes('liveModeNow') && !page.includes('_liveAutoCheck')
         && page.includes("const LIVE_MODE = 'webrtc,mse';")
-        && page.includes("el.mode  = jpeg ? 'mjpeg' : rtcOnly ? 'webrtc' : LIVE_MODE;") && page.includes("el.mode  = /jpe?g/i.test(String(info.codec || camC.stream_codec || '')) ? 'mjpeg' : LIVE_MODE;")
+        && page.includes("el.mode  = jpeg ? 'mjpeg' : rtcOnly ? 'webrtc' : _liveModeFor(lvCodec);")
+        && page.includes("el.mode  = /jpe?g/i.test(cardCodec) ? 'mjpeg' : _liveModeFor(cardCodec);")
         && page.includes("localStorage.removeItem('anycam-live-mode')"));
   check('C35 MSE jumps to the live edge when more than 2 s behind, and the jump counts as a poor second (C37)',
         page.includes('const LIVE_BEHIND_MAX_S = 2.0;')
