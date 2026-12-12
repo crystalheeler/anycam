@@ -19,3 +19,4 @@ desktop.ini
 _build/
 staging/
 *.tmp
+go2rtc/out/
