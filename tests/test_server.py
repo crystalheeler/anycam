@@ -7844,6 +7844,37 @@ async def test_431():
           all(res2.values()) and rst == [], str(res2))
 
 
+async def test_462():
+    print("\n[JJ] 4.6.2 B113 AnyCam's patched go2rtc build")
+    dock = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    g = REPO / "go2rtc"
+    rel = re.search(r"^ARG GO2RTC_RELEASE=(\S+)", dock, re.M)
+    check("JJ1 4.6.2 B113 the Dockerfile downloads go2rtc from AnyCam's own release",
+          bool(rel) and "github.com/crystalheeler/anycam/releases/download/${GO2RTC_RELEASE}/" in dock
+          and "AlexxIT/go2rtc/releases/download" not in dock, rel.group(1) if rel else "no GO2RTC_RELEASE")
+    sums = {}
+    for line in (g / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            sums[parts[1]] = parts[0]
+    pins = {a: (re.search(rf"^ARG GO2RTC_SHA256_{a.upper()}=(\S+)", dock, re.M) or [None, None])[1]
+            for a in ("arm64", "amd64")}
+    check("JJ2 4.6.2 B113 the pinned digests are the ones go2rtc/build.sh printed",
+          all(pins[a] and sums.get(f"go2rtc_linux_{a}") == pins[a] for a in pins), str(pins))
+    build = (g / "build.sh").read_text(encoding="utf-8")
+    patches = sorted(x.name for x in (g / "patches").glob("*.patch"))
+    check("JJ3 4.6.2 B113 build.sh builds the official v1.9.14 commit with upstream's flags and both patches",
+          "G2R_TAG=v1.9.14" in build and "G2R_COMMIT=b5948cfb25404cc5cb37b166ecaa2dca20b11d4b" in build
+          and '-ldflags "-s -w" -trimpath' in build and "CGO_ENABLED=0" in build and "go test -race" in build
+          and patches == ["0001-mjpeg-RTPDepay-drop-fragments-until-frame-start.patch",
+                          "0002-streams-lock-streams-map-in-API-handlers.patch"], str(patches))
+    p1 = (g / "patches" / patches[0]).read_text(encoding="utf-8") if patches else ""
+    check("JJ4 4.6.2 B113 patch 0001 waits for a frame's first fragment and checks the table length",
+          "if offset == 0 {" in p1 and "if len(b) < 132 {" in p1 and "TestRTPDepayJoinMidFrameShortTail" in p1)
+    check("JJ5 4.6.2 B113 the MIT license of go2rtc travels with the build",
+          "MIT License" in (g / "LICENSE").read_text(encoding="utf-8"))
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -7916,6 +7947,7 @@ async def main():
     await test_445()
     await test_446()
     await test_447()
+    await test_462()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
