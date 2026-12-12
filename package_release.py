@@ -18,6 +18,10 @@ TOP = "anycam"      # CLAUDE.md rule 3: fixed, no version
 FILES = ["run.sh", *MODULES, "Dockerfile", "CHANGELOG.md", "config.yaml",
          "verify_release.py", "anycam_modules.py", "translations/en.yaml",
          "www/video-rtc.js", "www/hls.min.js", "www/hls-js-LICENSE.txt",
+         # 4.6.2 (B113): how the shipped go2rtc binaries were built
+         *sorted(p.relative_to(ROOT).as_posix()
+                 for p in (ROOT / "go2rtc").rglob("*")
+                 if p.is_file() and "out" not in p.relative_to(ROOT / "go2rtc").parts),
          # 4.4.0 (D10, D11): the Home Assistant integration
          *sorted(p.relative_to(ROOT).as_posix()
                  for p in (ROOT / "ha_integration" / "anycam").rglob("*")
