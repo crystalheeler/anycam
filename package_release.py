@@ -18,6 +18,8 @@ TOP = "anycam"      # CLAUDE.md rule 3: fixed, no version
 FILES = ["run.sh", *MODULES, "Dockerfile", "CHANGELOG.md", "config.yaml",
          "verify_release.py", "anycam_modules.py", "translations/en.yaml",
          "www/video-rtc.js", "www/hls.min.js", "www/hls-js-LICENSE.txt",
+         # 4.6.3: the add-on store shows these on the app card and info page
+         "icon.png", "logo.png",
          # 4.6.2 (B113): how the shipped go2rtc binaries were built
          *sorted(p.relative_to(ROOT).as_posix()
                  for p in (ROOT / "go2rtc").rglob("*")
@@ -47,7 +49,7 @@ def main() -> int:
     with zipfile.ZipFile(out) as z:
         names = z.namelist()
         bad = [n for n in names if "\\" in n]
-        crlf = [n for n in names if not n.endswith("/") and b"\r\n" in z.read(n)]
+        crlf = [n for n in names if not n.endswith(("/", ".png")) and b"\r\n" in z.read(n)]
     print(f"created {out.name}  {out.stat().st_size / 1024:.1f} KB  entries={len(names)}")
     for n in names:
         print("  ", n)
