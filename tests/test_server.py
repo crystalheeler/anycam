@@ -7845,34 +7845,189 @@ async def test_431():
 
 
 async def test_462():
-    print("\n[JJ] 4.6.2 B113 AnyCam's patched go2rtc build")
+    print("\n[JJ] 4.7.0 the official go2rtc v1.11.0 (4.6.2 B113 shipped a patched 1.9.14)")
     dock = (REPO / "Dockerfile").read_text(encoding="utf-8")
-    g = REPO / "go2rtc"
-    rel = re.search(r"^ARG GO2RTC_RELEASE=(\S+)", dock, re.M)
-    check("JJ1 4.6.2 B113 the Dockerfile downloads go2rtc from AnyCam's own release",
-          bool(rel) and "github.com/crystalheeler/anycam/releases/download/${GO2RTC_RELEASE}/" in dock
-          and "AlexxIT/go2rtc/releases/download" not in dock, rel.group(1) if rel else "no GO2RTC_RELEASE")
-    sums = {}
-    for line in (g / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if len(parts) == 2:
-            sums[parts[1]] = parts[0]
+    ver = re.search(r"^ARG GO2RTC_VERSION=(\S+)", dock, re.M)
+    check("JJ1 4.7.0 the Dockerfile downloads go2rtc v1.11.0 from go2rtc's own release",
+          bool(ver) and ver.group(1) == "v1.11.0"
+          and "github.com/AlexxIT/go2rtc/releases/download/${GO2RTC_VERSION}/" in dock
+          and "crystalheeler/anycam/releases/download" not in dock, ver.group(1) if ver else "no GO2RTC_VERSION")
     pins = {a: (re.search(rf"^ARG GO2RTC_SHA256_{a.upper()}=(\S+)", dock, re.M) or [None, None])[1]
             for a in ("arm64", "amd64")}
-    check("JJ2 4.6.2 B113 the pinned digests are the ones go2rtc/build.sh printed",
-          all(pins[a] and sums.get(f"go2rtc_linux_{a}") == pins[a] for a in pins), str(pins))
-    build = (g / "build.sh").read_text(encoding="utf-8")
-    patches = sorted(x.name for x in (g / "patches").glob("*.patch"))
-    check("JJ3 4.6.2 B113 build.sh builds the official v1.9.14 commit with upstream's flags and both patches",
-          "G2R_TAG=v1.9.14" in build and "G2R_COMMIT=b5948cfb25404cc5cb37b166ecaa2dca20b11d4b" in build
-          and '-ldflags "-s -w" -trimpath' in build and "CGO_ENABLED=0" in build and "go test -race" in build
-          and patches == ["0001-mjpeg-RTPDepay-drop-fragments-until-frame-start.patch",
-                          "0002-streams-lock-streams-map-in-API-handlers.patch"], str(patches))
-    p1 = (g / "patches" / patches[0]).read_text(encoding="utf-8") if patches else ""
-    check("JJ4 4.6.2 B113 patch 0001 waits for a frame's first fragment and checks the table length",
-          "if offset == 0 {" in p1 and "if len(b) < 132 {" in p1 and "TestRTPDepayJoinMidFrameShortTail" in p1)
-    check("JJ5 4.6.2 B113 the MIT license of go2rtc travels with the build",
-          "MIT License" in (g / "LICENSE").read_text(encoding="utf-8"))
+    check("JJ2 4.7.0 the pinned digests are the ones GitHub lists for go2rtc v1.11.0",
+          pins == {"arm64": "876cb62cd9140e8bb21db02b4539d44aed5b565bc24996cb94f8b9e87ea035f0",
+                   "amd64": "1929e3f41bbb9dae76e0180a25271f019c66e291aef316e225fd044fbb51686c"}, str(pins))
+    check("JJ3 4.7.0 AnyCam's own go2rtc build is gone with it", not (REPO / "go2rtc").exists())
+    player = (REPO / "www" / "video-rtc.js").read_text(encoding="utf-8")
+    check("JJ4 4.7.0 the browser player is go2rtc v1.11.0's, as the binary",
+          "blob/v1.11.0/www/video-rtc.js" in player.split("*/")[0]
+          and "if (this.ws === ws) this.onopen();" in player)
+    check("JJ5 the MIT license of go2rtc travels with the player", "MIT License" in player.split("*/")[0])
+
+
+# ── KA. 4.7.0 C39 feed light, C40 feed-lost alert, C41 keyframe interval ──────
+async def test_470():
+    print("\n[KA] 4.7.0 C39 feed light, C40 feed-lost alert, C41 keyframe interval")
+    F = sys.modules["anycam_feed"]
+    G = sys.modules["anycam_go2rtc"]
+    saved = (dict(cd.CAMERAS), dict(G._PRELOADS), dict(G._PREWARM_PAUSED), F.CFG_FEED_ALERT,
+             F.CFG_FEED_NOTIFY, F.ha_event, cd._ha_api, cd._ha_notify)
+    try:
+        cd.CAMERAS.clear()
+        cd.CAMERAS["camA"] = {"id": "camA", "name": "Porch", "status": "ready"}
+        cd.CAMERAS["camB"] = {"id": "camB", "name": "Yard", "status": "ready"}
+        G._PRELOADS.clear()
+        G._PRELOADS.update({"sA_main": "camA", "sA_card": "camA"})
+        G._PREWARM_PAUSED.clear()
+        F._FEED.clear()
+
+        def streams(a_main, a_card, ida="p1"):
+            return {"sA_main": {"producers": [{"id": ida, "bytes_recv": a_main}]},
+                    "sA_card": {"producers": [{"id": "p2", "bytes_recv": a_card}]}}
+        t = 1000.0
+        F.feed_step(streams(100, 50), t)
+        for i in range(1, 13):
+            F.feed_step(streams(100 + i * 1000, 50 + i * 500), t + i)
+        check("KA1 C39 video arriving on both streams every second: green",
+              F.feed_light("camA", t + 12)["state"] == "green", str(F.feed_light("camA", t + 12)))
+        check("KA1 ... a camera go2rtc does not hold: grey, with the reason",
+              F.feed_light("camB", t + 12)["state"] == "grey"
+              and "does not watch" in F.feed_light("camB", t + 12)["why"])
+        # a 4 s gap, then video again: yellow for 10 minutes
+        F.feed_step(streams(20000, 9000), t + 13)
+        for i in range(14, 17):
+            F.feed_step(streams(20000, 9000 + i), t + i)
+        F.feed_step(streams(30000, 9100), t + 17)
+        lt = F.feed_light("camA", t + 17)
+        check("KA2 C39 a 4 s gap on one stream: yellow, and the reason names the gap",
+              lt["state"] == "yellow" and "gap" in lt["why"] and "4 s" in lt["why"], str(lt))
+        for i in range(18, 619):
+            F.feed_step(streams(30000 + i * 100, 9100 + i * 100), t + i)
+        check("KA2 ... green again 10 minutes later",
+              F.feed_light("camA", t + 618)["state"] == "green", str(F.feed_light("camA", t + 618)))
+        # go2rtc dialed again: new producer id and the counter restarts
+        t2 = t + 620
+        F.feed_step(streams(500, 9300, ida="p9"), t2)
+        lt = F.feed_light("camA", t2)
+        check("KA3 C39 a reconnect (a new producer) makes it yellow", lt["state"] == "yellow"
+              and "reconnect" in lt["why"], str(lt))
+        # no video on either stream for 6 s: red, down since the last video
+        F.feed_step(streams(900, 9400, ida="p9"), t2 + 1)
+        for i in range(2, 8):
+            F.feed_step(streams(900, 9400, ida="p9"), t2 + i)
+        lt = F.feed_light("camA", t2 + 7)
+        st = F._FEED["camA"]
+        check("KA4 C39 no new video on any stream for 5 s or more: red, down since the last video",
+              lt["state"] == "red" and st["down_since"] == t2 + 1 and "No video for 6 s" in lt["why"], f"{lt} {st['down_since']}")
+
+        # C40 alerts
+        sent, events = [], []
+
+        async def fake_api(method, path, payload=None):
+            sent.append((path, payload))
+            return {}
+
+        async def fake_notify(title, message, nid):
+            sent.append(("persistent:" + nid, {"title": title, "message": message}))
+        cd._ha_api = fake_api
+        cd._ha_notify = fake_notify
+        F.ha_event = lambda cid, kind, data=None: events.append((cid, kind, dict(data or {})))
+        F.CFG_FEED_ALERT = "10s"
+        F.CFG_FEED_NOTIFY = "notify.mobile_app_phone, mobile_app_tab, Bad-Name!"
+        check("KA5 C40 notify services: the notify. prefix dropped, a bad name left out",
+              F.notify_services() == ["mobile_app_phone", "mobile_app_tab"], str(F.notify_services()))
+        F._ALERTS.clear(); F._ALERTS_LOADED["done"] = True
+        check("KA5 ... a camera with no choice of its own uses the Configuration tab's",
+              F.alert_choice("camA") == "global" and F.alert_after_s("camA") == 10)
+        await F.feed_alerts(t2 + 7)
+        check("KA6 C40 down 6 s with a 10 s alert: nothing sent yet", sent == [] and events == [], str(sent))
+        F.feed_step(streams(900, 9400, ida="p9"), t2 + 12)
+        await F.feed_alerts(t2 + 12)
+        paths = [p for p, _ in sent]
+        check("KA6 ... at 11 s: the Home Assistant notification, both phones and the feed_lost event",
+              paths == ["persistent:anycam_feed_camA", "services/notify/mobile_app_phone",
+                        "services/notify/mobile_app_tab"]
+              and "Porch" in sent[0][1]["title"] and events == [("camA", "feed_lost", {"seconds": 11})],
+              f"{paths} {events}")
+        sent.clear(); events.clear()
+        F.feed_step(streams(900, 9400, ida="p9"), t2 + 20)
+        await F.feed_alerts(t2 + 20)
+        check("KA6 ... once per drop", sent == [] and events == [])
+        F.feed_step(streams(5000, 9400, ida="p9"), t2 + 21)
+        await F.feed_alerts(t2 + 21)
+        check("KA7 C40 video back: the same notification says so, with how long, and feed_restored",
+              [p for p, _ in sent][:1] == ["persistent:anycam_feed_camA"] and "back" in sent[0][1]["title"]
+              and "20 s" in sent[0][1]["message"] and events == [("camA", "feed_restored", {"seconds": 20})],
+              f"{sent[:1]} {events}")
+        check("KA7 ... and the light is no longer red", F.feed_light("camA", t2 + 21)["state"] != "red")
+
+        # the cog menu's choice, saved and read back
+        F._ALERTS.clear(); F._ALERTS_LOADED["done"] = False
+        req = make_mocked_request("POST", "/api/cameras/camA/feed", match_info={"camera_id": "camA"})
+        async def body_off():
+            return {"alert": "off"}
+        req.json = body_off
+        r = await F.api_feed_settings(req)
+        d = json.loads(r.body)
+        check("KA8 C40 a camera set to Off sends no alert, whatever the Configuration tab says",
+              r.status == 200 and d["alert"] == "off" and F.alert_after_s("camA") is None, str(d))
+        saved_file = json.loads((Path(cd.DATA_DIR) / F.ALERT_FILE).read_text(encoding="utf-8"))
+        check("KA8 ... kept in the add-on's data folder", saved_file == {"camA": "off"}, str(saved_file))
+        req = make_mocked_request("POST", "/api/cameras/camA/feed", match_info={"camera_id": "camA"})
+        async def body_bad():
+            return {"alert": "3s"}
+        req.json = body_bad
+        r = await F.api_feed_settings(req)
+        check("KA8 ... a time that is not offered is refused", r.status == 400)
+        req = make_mocked_request("POST", "/api/cameras/camA/feed", match_info={"camera_id": "camA"})
+        async def body_24():
+            return {"alert": "24h"}
+        req.json = body_24
+        r = await F.api_feed_settings(req)
+        check("KA8 ... 24h is the longest choice and 5s the shortest",
+              F.alert_after_s("camA") == 86400 and min(F.ALERT_CHOICES.values()) == 5
+              and max(F.ALERT_CHOICES.values()) == 86400)
+        F.CFG_FEED_ALERT = "bogus"
+        check("KA8 ... an unknown Configuration tab value means off", F.global_alert() == "off")
+
+        # C41 the keyframe interval
+        check("KA9 C41 ffprobe lines: time and keyframe flag",
+              F.kf_parse("1.040000,K__\n") == (1.04, True) and F.kf_parse("1.08,__\n") == (1.08, False)
+              and F.kf_parse("N/A,K_\n") == (None, True) and F.kf_parse("\n") is None)
+        res = F.kf_result([0.0, 2.0, 4.0, 6.0], [50, 50, 50])
+        check("KA9 ... a steady 2 s interval reads \"Every 2 seconds\"", F.kf_text(res) == "Every 2 seconds"
+              and res["frames"] == 50, str(res))
+        check("KA9 ... 1 s: \"Every 1 second\"; MJPEG at 5 pictures a second: \"Every 0.2 seconds\"",
+              F.kf_text(F.kf_result([0, 1, 2], [])) == "Every 1 second"
+              and F.kf_text(F.kf_result([0, 0.2, 0.4], [])) == "Every 0.2 seconds")
+        check("KA9 ... Smart Codec, gaps that vary: the range",
+              F.kf_text(F.kf_result([0, 1, 9, 11], [])) == "Every 1\u20138 seconds")
+        check("KA9 ... one keyframe: no answer", F.kf_result([3.0], []) is None and F.kf_text(None) == "")
+        r = await F.api_keyframes(make_mocked_request("GET", "/api/keyframes?src=not_a_stream"))
+        check("KA10 C41 only a stream AnyCam registered can be measured", r.status == 404)
+
+        # the page and the files
+        page = (REPO / "page_script.py").read_text(encoding="utf-8")
+        html = (REPO / "anycam_page.py").read_text(encoding="utf-8")
+        check("KA11 C39 the card's picture carries the light, and Enhanced View has its own",
+              "feedHTML(cam) + feedLightHTML(cam)" in page and 'id="focus-feed-light"' in html
+              and "setInterval(syncFeed, FEED_POLL_MS)" in page)
+        check("KA11 ... C41 Enhanced View's text is \"Detected Keyframe Interval: \"",
+              "'Detected Keyframe Interval: ' + text" in page and 'id="focus-kf"' in html)
+        check("KA11 ... C40 the cog menu has the camera's alert",
+              'id="cs-feed"' in html and "_csFeedLoad(camId)" in page)
+        cfg = (REPO / "config.yaml").read_text(encoding="utf-8")
+        check("KA12 C40 the Configuration tab offers the same times as the cog menu",
+              'feed_alert_after: "list(off|' + "|".join(F.ALERT_CHOICES) + ')"' in cfg)
+        const = (REPO / "ha_integration" / "anycam" / "const.py").read_text(encoding="utf-8")
+        check("KA12 ... the integration knows the feed_lost and feed_restored events",
+              '"feed_lost", "feed_restored"' in const)
+    finally:
+        (cams, pre, paused, F.CFG_FEED_ALERT, F.CFG_FEED_NOTIFY, F.ha_event, cd._ha_api, cd._ha_notify) = saved
+        cd.CAMERAS.clear(); cd.CAMERAS.update(cams)
+        G._PRELOADS.clear(); G._PRELOADS.update(pre)
+        G._PREWARM_PAUSED.clear(); G._PREWARM_PAUSED.update(paused)
+        F._FEED.clear(); F._ALERTS.clear(); F._ALERTS_LOADED["done"] = False
 
 
 async def main():
@@ -7948,6 +8103,7 @@ async def main():
     await test_446()
     await test_447()
     await test_462()
+    await test_470()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 

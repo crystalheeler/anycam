@@ -230,6 +230,22 @@ append to it.
 on 2026-10-24, then grew again because the rule said only "short" and
 nothing checked it. On 2026-12-06 one Problem cell held 558 words.
 
+## 13. Release candidates go to AnyCam (Beta) only
+
+The store repo carries two add-ons: **AnyCam** (slug `camera_discovery`)
+gets final releases only; **AnyCam (Beta)** (slug `camera_discovery_beta`,
+folder `anycam-beta/`) gets release candidates, numbered 4.7.0-rc1, 4.7.0-rc2 (not rc1.0: Home
+Assistant does not see 4.7.0-rc2.0 as newer than 4.7.0-rc1.0). Publish an rc with
+`_build\publish-beta.cmd <version> <branch>`: it tags and pushes the
+branch without merging it into main, makes a GitHub pre-release, copies the
+zip into `anycam-beta/` and runs `docs/tools/beta-config.py` to set the
+Beta's name, slug and panel. The final release goes through
+`_build\publish.cmd` as before. Both add-ons share ports and the
+integration, so only one may run at a time.
+
+**Why (CrystalHeeler, 2026-12-17):** he installs only through the Home
+Assistant store, so testing an rc meant publishing it to every user.
+
 ---
 
 ## Coding standards

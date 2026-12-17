@@ -337,3 +337,16 @@ The update dialog shows "Up-to-date" and a grey Update button for 3.9.0-rc1.0 â†
 - Release the next build as the final 3.9.0, or with a higher base (3.9.1-rc1.0); both read as newer.
 - Or change the rc format to "rcN" (3.9.1-rc1, rc2 â€¦); CrystalHeeler's decision.
 - A release-gate check that the new version is newer by Home Assistant's rule
+
+
+## C38: Request a keyframe when live view is slow to start (maybe)
+
+Raised 2026-12-14/15 after a friend's 4.6.2 system (Test System C, camera IPC-BO) showed "no video within 15 s (video arrived, no picture)" and then the snapshot fallback, which looked like live video. Cause, without logs: keyframes far apart (Smart Codec, H.264+/H.265+, or an I-frame interval counted in frames at a low frame rate) or keyframes damaged on the way. CrystalHeeler wants a picture within about 5 s if a request is made; the small bandwidth cost is fine. On 2026-12-17 he shelved it as a maybe: not convinced it is worth it. No measurement was run. Outcome (2026-12-17): the Test System C camera already sent a keyframe every 2 s; the real cause was its connection, fixed by a lower-quality feed. So C38 was not the fix there.
+
+Research (49 sites for RTSP, about 60 for brand APIs): https://claude.ai/artifact/X4J9o9NQhw2ergx7b1zoAH
+
+- ONVIF SetSynchronizationPoint(ProfileToken), Media and Media2: mandatory for a device with RTSP streaming; untested per brand. The Test System B Lorex DVR's ONVIF returns 0 profiles to AnyCam.
+- Brand calls: Axis RTSP SET_PARAMETER Renew-Stream: yes; Hikvision ISAPI /ISAPI/Streaming/channels/<id>/requestKeyFrame (DVRs need not support it); i-PRO /cgi-bin/h264_I_insert, h265_I_insert; Arecont /h264?iframe=1; Sony InsertIFrame; Xiongmai DVRIP OPForceIframe.
+- RTCP PLI/FIR: ignored by cameras (go2rtc's author tested Dahua, Tapo, Reolink).
+- go2rtc 1.10.0: #keyframe=play (some Dahua), resetup/replay (UniFi Protect), pli/fir; fires on every new viewer, at most once a second (pkg/rtsp/keyframe.go, internal/streams/add_consumer.go). AnyCam ships 1.9.14 with patches 0001/0002.
+- Plan if picked up: measure time to first keyframe per camera with no request and with each method; then request at 5 s with no picture (cards and Enhanced View), remember the method that works per camera, keep the 15 s give-up.
