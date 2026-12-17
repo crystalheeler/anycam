@@ -369,7 +369,10 @@ async def test_supervisor_list_decides(hass: HomeAssistant) -> None:
     assert cleanup.is_anycam_slug("2589d87f_camera_discovery")
     assert cleanup.is_anycam_slug("local_camera_discovery")
     assert not cleanup.is_anycam_slug("core_samba")
-    assert not cleanup.is_anycam_slug("x_camera_discovery_beta")
+    # 4.7.0 (F14): the AnyCam (Beta) add-on counts as AnyCam
+    assert cleanup.is_anycam_slug("2589d87f_camera_discovery_beta")
+    assert not cleanup.is_anycam_slug("x_camera_discovery_betas")
+    assert not cleanup.is_anycam_slug("x_camera_discovery2")
 
     def client(slugs=None, fail=False):
         async def listing():
@@ -385,6 +388,7 @@ async def test_supervisor_list_decides(hass: HomeAssistant) -> None:
 
     assert await ask(client(["core_samba", "2589d87f_camera_discovery"])) is True
     assert await ask(client(["core_samba"])) is False
+    assert await ask(client(["core_samba", "2589d87f_camera_discovery_beta"])) is True
     assert await ask(client(fail=True)) is None
     assert await ask(client(["core_samba"]), hassio=False) is None
 

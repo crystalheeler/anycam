@@ -43,7 +43,7 @@ function el(id, extra = {}) {
     value: '', title: '', children: [], src: '',
     classList: {toggle(c, on) { on ? cls.add(c) : cls.delete(c); }, contains: c => cls.has(c)},
     appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
-    addEventListener() {},
+    addEventListener() {}, removeAttribute(a) { if (a in this) this[a] = ''; },
     closest() { return null; }, remove() {}}, extra);
 }
 const DOM = {
@@ -126,6 +126,8 @@ Object.assign(globalThis, {
   _startFocusBasic: (id) => { vm.runInThisContext('_focusCamId = ' + JSON.stringify(id));
                              calls.poll.push(id); return Promise.resolve(); },
   displayName: c => c.name,
+  // 4.7.0 (C39, C41): the feed light and the keyframe reading live outside the block
+  _kfStart: () => {}, _kfShow: () => {}, _feedFocusPaint: () => {},
   esc: s => String(s).replace(/</g, '&lt;'),
   fetch: async (url) => { calls.fetch.push(url); return {json: async () => globalThis.__nextInfo}; },
 });
@@ -215,7 +217,9 @@ check('dropped connection is NOT remembered', !declined()['cam1']);
 // 3.7.2 (B39): the last picture stays while a stream starts again
 {
   const v = new AnyCamVideo();
-  v.video = {videoWidth: 640, videoHeight: 360, poster: 'blank', src: 'blob:live', srcObject: null};
+  // 4.7.0: go2rtc 1.11.0's player clears the source with removeAttribute('src')
+  v.video = {videoWidth: 640, videoHeight: 360, poster: 'blank', src: 'blob:live', srcObject: null,
+             removeAttribute(a) { this[a] = ''; }};
   const realCreate = document.createElement;
   const drawn = [];
   document.createElement = tag => tag === 'canvas'
@@ -1447,6 +1451,47 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   check('D10 the Restart bar asks first and restarts only on the button',
         page.includes("confirm('Restart Home Assistant now?") && page.includes("fetch(BASE + '/api/ha-restart', {method: 'POST'})")
         && page.includes("document.getElementById('ha-restart-bar').style.display = d.restart_needed ? '' : 'none'"));
+}
+
+// 4.7.0 (C39, C41): the feed light and the keyframe line
+{
+  console.log('\n[KA] 4.7.0 feed light and keyframe interval');
+  const grab = name => {
+    const i = page.indexOf('function ' + name + '(');
+    let depth = 0, j = page.indexOf('{', i);
+    for (let k = j; k < page.length; k++) {
+      if (page[k] === '{') depth++;
+      else if (page[k] === '}' && --depth === 0) return page.slice(i, k + 1);
+    }
+  };
+  const consts = ['FEED_DEVICE_POOR', 'FEED_LABEL', 'QUALITY_WINDOW_S'].map(n => {
+    const m = page.match(new RegExp('const ' + n + ' = [^;]+;'));
+    return m ? m[0].replace('const ', 'var ') : '';
+  }).join('\n');
+  vm.runInThisContext((typeof globalThis.FEED_LABEL === 'undefined' && !g('typeof FEED_LABEL !== "undefined"') ? consts : '')
+    + (g('typeof _feedState !== "undefined"') ? '' : '\nvar _feedState = {};') + '\nvar __kfEl = {textContent: "", style: {}};\n'
+    + grab('jsArg') + '\n' + grab('_feedLook') + '\n' + grab('feedLightHTML') + '\n'
+    + grab('_qualityWhy') + '\n'
+    + grab('_kfShow').replace("document.getElementById('focus-kf')", '__kfEl') + '\n'
+    + 'globalThis.__fl = feedLightHTML; globalThis.__look = _feedLook; globalThis.__kf = _kfShow;');
+  const lightOf = st => { vm.runInThisContext('_feedState.c1 = ' + JSON.stringify(st)); return g('__fl({id: "c1", status: "ready"})'); };
+  const red = lightOf({state: 'red', why: 'No video for 12 s'});
+  check('KA1 C39 a red feed: the light carries fl-red and the reason in its title',
+        red.includes('class="feed-light fl-red"') && red.includes('No video for 12 s') && red.includes('data-feed="c1"'));
+  check('KA1 ... a tap tells why without opening Enhanced View',
+        red.includes('event.stopPropagation();feedWhy('));
+  check('KA1 ... no light on a card that is not ready', g('__fl({id: "c1", status: "needs_credentials"})') === '');
+  vm.runInThisContext('_feedState.c1 = {state: "green", why: "steady"}; _go2rtc = {camId: "c1", played: true,'
+    + ' q: {poor: [0,1,1,1,0], why: [[],["lost packets"],["lost packets"],["slow"],[]]}};');
+  const look = g('__look("c1")');
+  check('KA2 C39 Enhanced View: 3 poor seconds on this device turn a green feed yellow, with the cause',
+        look.state === 'yellow' && look.why.includes('lost packets 2 s'), JSON.stringify(look));
+  vm.runInThisContext('_go2rtc = null;');
+  g('__kf("Every 2 seconds")');
+  check('KA3 C41 the keyframe line reads "Detected Keyframe Interval: Every 2 seconds"',
+        g('__kfEl.textContent') === 'Detected Keyframe Interval: Every 2 seconds' && g('__kfEl.style.display') === '');
+  g('__kf("")');
+  check('KA3 ... and hides with no answer', g('__kfEl.style.display') === 'none');
 }
 
 console.log(`\n${pass}/${pass + fail} passed`);
