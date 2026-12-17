@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 16 December 2026. Store version: 4.6.3. 4.7.0-rc2 (C39-C41 feed health, go2rtc 1.11.0) goes to the new AnyCam (Beta) add-on (F14). B104 waits on CrystalHeeler.
+**Compiled:** Updated 17 December 2026. Store version: 4.6.3. 4.7.0-rc3 (C39-C41 feed health, B114, go2rtc 1.11.0) goes to the new AnyCam (Beta) add-on (F14). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,7 +9,7 @@
 
 ## Next up: the 4.4.3 field check, then the field test
 
-0. **4.7.0-rc2 on AnyCam (Beta):** CrystalHeeler tests the feed lights, the feed-lost alert and the keyframe line.
+0. **4.7.0-rc3 on AnyCam (Beta):** CrystalHeeler tests the feed lights, the feed-lost alert and the keyframe line.
 1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
@@ -83,6 +83,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 
 | Item | Where it was listed | Evidence |
 |---|---|---|
+| A rescan marked busy ESP32 boards as needing a login (B114) | Found 2026-12-17 on Test System B after the rc2 update | 4.7.0-rc3: a known camera go2rtc receives now is kept unprobed; silence without a 401 keeps a known camera. Tests KA14 |
 | A feed light on every camera (C39) | CrystalHeeler, 2026-12-17 | 4.7.0-rc1, rc2 (RTSP MJPEG boards pre-warmed, CrystalHeeler's choice): green, yellow, red, grey from go2rtc's bytes received each second; tap tells why. Tests KA1-KA4, page KA1-KA3; live harness |
 | Alert when a feed is lost (C40) | CrystalHeeler, 2026-12-17: 5 s to 24 h, Config menu and per camera | 4.7.0-rc1: persistent notification, notify services, feed_lost/feed_restored events (integration 1.0.3). Tests KA5-KA8; live harness outage |
 | Show the keyframe interval in Enhanced View (C41) | CrystalHeeler, 2026-12-17 | 4.7.0-rc1: "Detected Keyframe Interval: Every N seconds" from ffprobe on the go2rtc relay. Tests KA9-KA12 |
