@@ -8038,6 +8038,41 @@ async def test_470():
         mp4 = dict(board, stream_codec="mpeg4",
                    stream_profiles=[dict(board["stream_profiles"][0], stream_codec="mpeg4")])
         check("KA13 ... MPEG-4 Part 2 is still not relayed", not G._prewarm_sources("bd", mp4))
+
+        # KA14 (4.7.0-rc3, B114): a rescan keeps a known camera go2rtc is receiving now,
+        # and silence (no 401) is not a login
+        S = sys.modules["anycam_scan"]
+        import time as _t
+        now = _t.time()
+        F._FEED["live1"] = {"streams": {"s": {"ids": "p", "bytes": 500, "last": now - 1, "gap_from": None}},
+                            "gaps": collections.deque(), "reconnects": collections.deque(),
+                            "down_since": None, "alerted": False, "watched": True, "paused": ""}
+        F._FEED["stale1"] = {"streams": {"s": {"ids": "p", "bytes": 500, "last": now - 60, "gap_from": None}},
+                             "gaps": collections.deque(), "reconnects": collections.deque(),
+                             "down_since": now - 55, "alerted": False, "watched": True, "paused": ""}
+        check("KA14 rc3 receiving(): video in the last 5 s is live; a down feed is not",
+              F.receiving("live1", now) and not F.receiving("stale1", now) and not F.receiving("nobody", now))
+        ready = {"id": "live1", "status": "ready", "stream_url": "rtsp://10.0.0.77:554/stream"}
+        check("KA14 ... a known, ready camera that is live is kept without a probe",
+              S._known_and_live("live1", ready)
+              and not S._known_and_live("live1", dict(ready, status="needs_credentials"))
+              and not S._known_and_live("live1", {}) and not S._known_and_live("stale1", ready))
+        check("KA14 ... only a 401, a challenge or a rejected login counts as asking for one",
+              not S._asked_for_login({}) and not S._asked_for_login(None)
+              and S._asked_for_login({"rtsp_needs_password": True})
+              and S._asked_for_login({"rtsp_auth_realm": "Login"})
+              and S._asked_for_login({"login_rejected": True}))
+        import inspect
+        src = inspect.getsource(S._probe_host_port)
+        check("KA14 ... the RTSP branch checks both before it reports a login",
+              src.index("_known_and_live(cid, prev)") < src.index("find_rtsp_path(ip, port")
+              and src.index("_asked_for_login(host_meta)") < src.index('base("RTSP", "", "needs_credentials")'))
+        check("KA15 rc3 the I-frame log reads ffprobe's intra pictures",
+              F.kf_intra_parse("1,0.000000,I,\n") == (0.0, True) and F.kf_intra_parse("0,2.5,I") == (2.5, False)
+              and F.kf_intra_parse("x") is None
+              and F.kf_intra_text([(0, True), (1, False), (2, False), (3, True)])
+                  == "I-frames every 1 second (2 of 4 are keyframes)"
+              and F.kf_intra_text([(0, True)]) == "")
     finally:
         (cams, pre, paused, F.CFG_FEED_ALERT, F.CFG_FEED_NOTIFY, F.ha_event, cd._ha_api, cd._ha_notify) = saved
         cd.CAMERAS.clear(); cd.CAMERAS.update(cams)
