@@ -8022,6 +8022,22 @@ async def test_470():
         const = (REPO / "ha_integration" / "anycam" / "const.py").read_text(encoding="utf-8")
         check("KA12 ... the integration knows the feed_lost and feed_restored events",
               '"feed_lost", "feed_restored"' in const)
+
+        # KA13 (4.7.0-rc2): an RTSP MJPEG camera (an ESP32 board) is kept connected too,
+        # so its light and alert work; its card still plays the board's own MJPEG
+        board = {"id": "bd", "ip": "10.0.0.77", "port": 554, "protocol": "RTSP", "status": "ready",
+                 "stream_url": "rtsp://10.0.0.77:554/stream", "stream_codec": "mjpeg",
+                 "stream_profiles": [{"url": "rtsp://10.0.0.77:554/stream", "stream_codec": "mjpeg",
+                                      "stream_width": 800}]}
+        pre_b = G._prewarm_sources("bd", board)
+        check("KA13 rc2 an RTSP MJPEG board is pre-warmed (one go2rtc stream)",
+              len(pre_b) == 1 and all("10.0.0.77" in v for v in pre_b.values()), str(pre_b))
+        src_card, _, why = G._go2rtc_card_source(board, h265=True, wide=False)
+        check("KA13 ... its card still does not play it through go2rtc",
+              src_card is None, why)
+        mp4 = dict(board, stream_codec="mpeg4",
+                   stream_profiles=[dict(board["stream_profiles"][0], stream_codec="mpeg4")])
+        check("KA13 ... MPEG-4 Part 2 is still not relayed", not G._prewarm_sources("bd", mp4))
     finally:
         (cams, pre, paused, F.CFG_FEED_ALERT, F.CFG_FEED_NOTIFY, F.ha_event, cd._ha_api, cd._ha_notify) = saved
         cd.CAMERAS.clear(); cd.CAMERAS.update(cams)
