@@ -8119,6 +8119,20 @@ async def test_470():
               f"{started} {st} {st2}")
         check("KA16 ... no saved result is reused for minutes any more",
               not hasattr(F, "KF_KEEP_S") and F.KF_IDLE_S <= 15)
+        import inspect as _insp, anycam_snap as _SN
+        _sl = _insp.getsource(_SN)
+        _saved_ready, _saved_fails = G._GO2RTC_READY, dict(G._RELAY_FAILS)
+        try:
+            G._GO2RTC_READY = True; G._RELAY_FAILS.pop("b115", None)
+            _will = G._go2rtc_will_relay("b115", "rtsp://192.168.1.245:554/mjpeg/1")
+            G._GO2RTC_READY = False
+            _wont = G._go2rtc_will_relay("b115", "rtsp://192.168.1.245:554/mjpeg/1")
+        finally:
+            G._GO2RTC_READY = _saved_ready
+            G._RELAY_FAILS.clear(); G._RELAY_FAILS.update(_saved_fails)
+        check("KA17 rc5 a snapshot reader that started before go2rtc was ready moves to go2rtc's copy once",
+              _will and not _wont and 'not state.get("relay_ready_tried")' in _sl
+              and 'state["relay_ready_tried"] = True' in _sl)
         check("KA15 rc3 the I-frame log reads ffprobe's intra pictures",
               F.kf_intra_parse("1,0.000000,I,\n") == (0.0, True) and F.kf_intra_parse("0,2.5,I") == (2.5, False)
               and F.kf_intra_parse("x") is None
