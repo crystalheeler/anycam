@@ -8067,6 +8067,58 @@ async def test_470():
         check("KA14 ... the RTSP branch checks both before it reports a login",
               src.index("_known_and_live(cid, prev)") < src.index("find_rtsp_path(ip, port")
               and src.index("_asked_for_login(host_meta)") < src.index('base("RTSP", "", "needs_credentials")'))
+        # KA16 (4.7.0-rc4): live keyframe reading, rolling over the last 3 intervals
+        class _Out:
+            def __init__(self, lines): self.lines = list(lines)
+            async def readline(self):
+                await asyncio.sleep(0)
+                return self.lines.pop(0).encode() if self.lines else b""
+        class _Proc:
+            def __init__(self, lines): self.stdout, self.returncode = _Out(lines), None
+            def kill(self): self.returncode = -9
+            async def wait(self): return self.returncode
+        seen = []
+        lines = []
+        for t in (0, 2, 4, 6, 8, 16):
+            lines.append(f"{t}.000000,K__\n")
+            lines += [f"{t}.{i}00000,__\n" for i in range(1, 4)]
+        async def fake_exec(*a, **k): return _Proc(lines)
+        async def no_intra(*a, **k): return None
+        saved_exec, saved_intra = asyncio.create_subprocess_exec, F._kf_intra_log
+        asyncio.create_subprocess_exec, F._kf_intra_log = fake_exec, no_intra
+        orig_update = dict.update
+        try:
+            F._KF.clear()
+            nowm = _t.monotonic()
+            F._KF["kfs"] = {"state": "measuring", "at": nowm, "result": None, "running": True, "asked": nowm}
+            class _E(dict):
+                def update(self, *a, **k):
+                    orig_update(self, *a, **k)
+                    if self.get("result"): seen.append(F.kf_text(self["result"]))
+            F._KF["kfs"] = _E(F._KF["kfs"])
+            await F._kf_measure("kfs", "camK")
+        finally:
+            asyncio.create_subprocess_exec, F._kf_intra_log = saved_exec, saved_intra
+        check("KA16 rc4 the reading updates at every keyframe, over the last 3 intervals",
+              seen[:1] == ["Every 2 seconds"] and seen[-1] == "Every 2\u20138 seconds"
+              and F._KF["kfs"]["running"] is False, str(seen))
+        F._KF["kfs2"] = {"state": "failed", "at": nowm, "result": None, "running": False, "asked": nowm}
+        started = []
+        async def stub(name, cid): started.append(name)
+        saved_m = F._kf_measure
+        F._kf_measure = stub
+        try:
+            st = F.kf_status("kfs2")
+            await asyncio.sleep(0)
+            st2 = F.kf_status("kfs2")
+            await asyncio.sleep(0)
+        finally:
+            F._kf_measure = saved_m
+        check("KA16 ... a stopped measurement restarts on the next ask, once, keeping 'not found'",
+              started == ["kfs2"] and st["text"].startswith("not found") and st2["state"] == "failed",
+              f"{started} {st} {st2}")
+        check("KA16 ... no saved result is reused for minutes any more",
+              not hasattr(F, "KF_KEEP_S") and F.KF_IDLE_S <= 15)
         check("KA15 rc3 the I-frame log reads ffprobe's intra pictures",
               F.kf_intra_parse("1,0.000000,I,\n") == (0.0, True) and F.kf_intra_parse("0,2.5,I") == (2.5, False)
               and F.kf_intra_parse("x") is None
