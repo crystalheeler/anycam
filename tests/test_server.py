@@ -8133,6 +8133,39 @@ async def test_470():
         check("KA17 rc5 a snapshot reader that started before go2rtc was ready moves to go2rtc's copy once",
               _will and not _wont and 'not state.get("relay_ready_tried")' in _sl
               and 'state["relay_ready_tried"] = True' in _sl)
+        import anycam_probe as _PR
+        _x1 = ('<trt:GetVideoEncoderConfigurationsResponse><trt:Configurations token="V_ENC_000">'
+               '<tt:Name>V_ENC_000</tt:Name><tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>3840</tt:Width>'
+               '<tt:Height>2160</tt:Height></tt:Resolution><tt:RateControl><tt:FrameRateLimit>25</tt:FrameRateLimit>'
+               '<tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>6144</tt:BitrateLimit></tt:RateControl>'
+               '<tt:H264><tt:GovLength>80</tt:GovLength><tt:H264Profile>High</tt:H264Profile></tt:H264>'
+               '</trt:Configurations></trt:GetVideoEncoderConfigurationsResponse>')
+        _x2 = ('<tr2:Configurations token="e1" GovLength="50" Profile="Main"><tt:Name>sub</tt:Name>'
+               '<tt:Encoding>H265</tt:Encoding><tt:Resolution><tt:Width>1280</tt:Width><tt:Height>720</tt:Height>'
+               '</tt:Resolution><tt:RateControl><tt:FrameRateLimit>20.0</tt:FrameRateLimit>'
+               '<tt:BitrateLimit>1024</tt:BitrateLimit></tt:RateControl></tr2:Configurations>')
+        _e1, _e2 = _PR._onvif_parse_encoders(_x1), _PR._onvif_parse_encoders(_x2)
+        _saved_soap = _PR._onvif_soap
+        try:
+            _PR._onvif_soap = lambda *a, **k: ('<s:Fault><s:Reason><s:Text xml:lang="en">Sender not Authorized'
+                                               '</s:Text></s:Reason></s:Fault>')
+            _ef = _PR.onvif_get_encoders("http://x/onvif", "", "")
+            _PR._onvif_soap = lambda *a, **k: None
+            _en = _PR.onvif_get_encoders("http://x/onvif", "", "")
+        finally:
+            _PR._onvif_soap = _saved_soap
+        check("KA18 rc6 ONVIF encoder settings are read (Media1 and Media2) and explained",
+              _e1 == [{"name": "V_ENC_000", "token": "V_ENC_000", "encoding": "H264", "width": 3840,
+                       "height": 2160, "fps": 25, "interval": 1, "bitrate": 6144, "gov": 80,
+                       "profile": "High"}]
+              and _e2[0]["gov"] == 50 and _e2[0]["fps"] == 20 and _e2[0]["profile"] == "Main"
+              and _e2[0]["interval"] is None
+              and "I-frame every 80 pictures (= 3.2 s at 25 fps)" in _PR.onvif_encoder_text(_e1[0])
+              and _ef == ([], "Sender not Authorized") and _en == ([], "the camera did not answer")
+              and "decrypt_creds" in F.NEEDS
+              and "GetVideoEncoderConfigurations" in _insp.getsource(_PR.onvif_get_encoders)
+              and "Set" not in _insp.getsource(F.api_encoder).replace("Settings", ""),
+              f"{_e1} {_e2} {_ef} {_en}")
         check("KA15 rc3 the I-frame log reads ffprobe's intra pictures",
               F.kf_intra_parse("1,0.000000,I,\n") == (0.0, True) and F.kf_intra_parse("0,2.5,I") == (2.5, False)
               and F.kf_intra_parse("x") is None
