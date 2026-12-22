@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 17 December 2026. Store version: 4.6.3. 4.7.0-rc7 (C39-C41 feed health, C43, B114-B116, go2rtc 1.11.0) goes to the new AnyCam (Beta) add-on (F14). B104 waits on CrystalHeeler.
+**Compiled:** Updated 22 December 2026. Store version: 4.6.3. 4.7.0-rc7 (C39-C41 feed health, C43, B114-B116, go2rtc 1.11.0) goes to the new AnyCam (Beta) add-on (F14). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
