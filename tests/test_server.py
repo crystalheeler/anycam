@@ -8166,6 +8166,20 @@ async def test_470():
               and "GetVideoEncoderConfigurations" in _insp.getsource(_PR.onvif_get_encoders)
               and "Set" not in _insp.getsource(F.api_encoder).replace("Settings", ""),
               f"{_e1} {_e2} {_ef} {_en}")
+        import anycam_motion as _MO
+        _saved_c = dict(cd.CAMERAS)
+        try:
+            cd.CAMERAS["b116a"] = {"name": "IPCAM", "manufacturer": "Microseven", "ip": "10.1.1.22"}
+            cd.CAMERAS["b116b"] = {"name": "FrontPorch", "manufacturer": "Microseven", "ip": "10.1.1.22"}
+            cd.CAMERAS["b116c"] = {"name": "", "hostname": "", "ip": "10.1.1.40"}
+            cd.CAMERAS["b116d"] = {"name": "AB12CD34-EF56", "manufacturer": "Hikvision"}
+            _n = [F._name("b116a"), F._name("b116b"), F._name("b116c"), F._name("b116d"), F._name("nope")]
+        finally:
+            cd.CAMERAS.clear(); cd.CAMERAS.update(_saved_c)
+        check("KA19 rc7 alerts name the camera as its card does (B116)",
+              _n == ["Microseven", "FrontPorch", "10.1.1.40", "Hikvision", "nope"]
+              and _MO.is_generic_name("IP Camera") and _MO.is_generic_name("192.168.1.5")
+              and _MO.is_generic_name("tplink.my.house") and not _MO.is_generic_name("Garage"), f"{_n}")
         check("KA15 rc3 the I-frame log reads ffprobe's intra pictures",
               F.kf_intra_parse("1,0.000000,I,\n") == (0.0, True) and F.kf_intra_parse("0,2.5,I") == (2.5, False)
               and F.kf_intra_parse("x") is None
