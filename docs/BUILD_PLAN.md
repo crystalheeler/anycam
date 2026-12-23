@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 22 December 2026. Store version: 4.6.3. 4.7.0-rc7 (C39-C41 feed health, C43, B114-B116, go2rtc 1.11.0) goes to the new AnyCam (Beta) add-on (F14). B104 waits on CrystalHeeler.
+**Compiled:** Updated 22 December 2026. Store version: 4.7.0 (C39-C41 feed health, C43, B114-B116, F14, go2rtc 1.11.0). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -9,7 +9,6 @@
 
 ## Next up: the 4.4.3 field check, then the field test
 
-0. **4.7.0-rc7 on AnyCam (Beta):** CrystalHeeler tests the feed lights, the feed-lost alert and the keyframe line.
 1. **4.4.3 check (CrystalHeeler):** Scans menu on the phone; remove the old Oak-D card once, rescan, and confirm it stays gone.
 2. **B104 (CrystalHeeler):** compare channel 8's main-stream settings in the DVR with channel 2's.
 3. **Field test (CrystalHeeler):** still pictures in Home Assistant; House B's dashboard; Microseven login. Send AnyCam's log.
