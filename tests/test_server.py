@@ -5570,7 +5570,7 @@ async def test_381():
     conf = (REPO / "config.yaml").read_text(encoding="utf-8")
     check("AQ7 the prewarm setting: on by default, a bool, passed to the add-on, described",
           "  prewarm: true" in conf and "  prewarm: bool" in conf
-          and "export PREWARM=$(bashio::config 'prewarm')" in (REPO / "run.sh").read_text(encoding="utf-8")
+          and "export PREWARM=$(bashio::config 'live_video.prewarm')" in (REPO / "run.sh").read_text(encoding="utf-8")
           and "  prewarm:" in (REPO / "translations" / "en.yaml").read_text(encoding="utf-8")
           and cd.CFG_PREWARM is True)
 
@@ -5818,7 +5818,7 @@ async def test_382():
     conf = (REPO / "config.yaml").read_text(encoding="utf-8")
     check("AR7 the setting: off by default, a bool, passed to the add-on, described",
           "  motion_calibration_log: false" in conf and "  motion_calibration_log: bool" in conf
-          and "export MOTION_CALIBRATION_LOG=$(bashio::config 'motion_calibration_log')"
+          and "export MOTION_CALIBRATION_LOG=$(bashio::config 'log_config.motion_calibration_log')"
           in (REPO / "run.sh").read_text(encoding="utf-8")
           and "  motion_calibration_log:" in (REPO / "translations" / "en.yaml").read_text(encoding="utf-8"))
 
@@ -7866,12 +7866,24 @@ async def test_462():
 
 
 # ── KA. 4.7.0 C39 feed light, C40 feed-lost alert, C41 keyframe interval ──────
+def _moved_settings(runsh: str, saved: dict) -> dict | None:
+    """run.sh's own jq program over saved settings; None where jq is not installed."""
+    import shutil
+    import subprocess
+    jq = shutil.which("jq")
+    if not jq:
+        return None
+    prog = runsh.split("MOVE_SETTINGS='", 1)[1].split("'", 1)[0]
+    r = subprocess.run([jq, "-c", prog], input=json.dumps(saved), capture_output=True, text=True, check=True)
+    return json.loads(r.stdout)
+
+
 async def test_470():
     print("\n[KA] 4.7.0 C39 feed light, C40 feed-lost alert, C41 keyframe interval")
     F = sys.modules["anycam_feed"]
     G = sys.modules["anycam_go2rtc"]
     saved = (dict(cd.CAMERAS), dict(G._PRELOADS), dict(G._PREWARM_PAUSED), F.CFG_FEED_ALERT,
-             F.CFG_FEED_NOTIFY, F.ha_event, cd._ha_api, cd._ha_notify)
+             F.CFG_FEED_PUSH, F.ha_event, cd._ha_api, cd._ha_notify)
     try:
         cd.CAMERAS.clear()
         cd.CAMERAS["camA"] = {"id": "camA", "name": "Porch", "status": "ready"}
@@ -7924,6 +7936,10 @@ async def test_470():
         sent, events = [], []
 
         async def fake_api(method, path, payload=None):
+            if (method, path) == ("GET", "services"):
+                return [{"domain": "light", "services": {"mobile_app_not_me": {}}},
+                        {"domain": "notify", "services": {"notify": {}, "send_message": {}, "mobile_app_tab": {},
+                                                          "persistent_notification": {}, "mobile_app_phone": {}}}]
             sent.append((path, payload))
             return {}
 
@@ -7933,9 +7949,12 @@ async def test_470():
         cd._ha_notify = fake_notify
         F.ha_event = lambda cid, kind, data=None: events.append((cid, kind, dict(data or {})))
         F.CFG_FEED_ALERT = "10s"
-        F.CFG_FEED_NOTIFY = "notify.mobile_app_phone, mobile_app_tab, Bad-Name!"
-        check("KA5 C40 notify services: the notify. prefix dropped, a bad name left out",
-              F.notify_services() == ["mobile_app_phone", "mobile_app_tab"], str(F.notify_services()))
+        F.CFG_FEED_PUSH = False
+        check("KA5 4.7.1 push off: no phone is asked for", await F.push_services() == [])
+        F.CFG_FEED_PUSH = True
+        got = await F.push_services()
+        check("KA5 4.7.1 push on: every phone and tablet with the Home Assistant app, nothing else",
+              got == ["mobile_app_phone", "mobile_app_tab"], str(got))
         F._ALERTS.clear(); F._ALERTS_LOADED["done"] = True
         check("KA5 ... a camera with no choice of its own uses the Configuration tab's",
               F.alert_choice("camA") == "global" and F.alert_after_s("camA") == 10)
@@ -8019,6 +8038,21 @@ async def test_470():
         cfg = (REPO / "config.yaml").read_text(encoding="utf-8")
         check("KA12 C40 the Configuration tab offers the same times as the cog menu",
               'feed_alert_after: "list(off|' + "|".join(F.ALERT_CHOICES) + ')"' in cfg)
+        order = re.findall(r"^  ([a-z_]+):$", cfg.split("\nschema:\n")[1].split("\nmap:")[0], re.M)
+        check("KA20 4.7.1 the Configuration tab's sections, in CrystalHeeler's order",
+              order == ["storage", "feed_lost_alert", "live_video", "log_config", "global_recording"], str(order))
+        runsh = (REPO / "run.sh").read_text(encoding="utf-8")
+        check("KA20 ... the earlier version's settings are moved over before the first one is read",
+              0 < runsh.index("MOVE_SETTINGS=") < runsh.index("$(bashio::config "))
+        moved = _moved_settings(runsh, {
+            "storage": {"storage_full_pct": 75, "unrestricted_storage_browser": False},
+            "feed_lost_alert": {"feed_alert_after": "1min", "feed_alert_push": False},
+            "storage_full_pct": 90, "unrestricted_storage_browser": True, "feed_alert_after": "off",
+            "feed_alert_notify": "mobile_app_x", "adaptive_quality": True})
+        check("KA20 ... with their values; a phone in the old box turns push on; unknown settings go",
+              moved in (None, {"storage": {"storage_full_pct": 90, "unrestricted_storage_browser": True},
+                               "feed_lost_alert": {"feed_alert_after": "off", "feed_alert_push": True}}),
+              "not run: jq is not installed" if moved is None else str(moved))
         const = (REPO / "ha_integration" / "anycam" / "const.py").read_text(encoding="utf-8")
         check("KA12 ... the integration knows the feed_lost and feed_restored events",
               '"feed_lost", "feed_restored"' in const)
@@ -8187,7 +8221,7 @@ async def test_470():
                   == "I-frames every 1 second (2 of 4 are keyframes)"
               and F.kf_intra_text([(0, True)]) == "")
     finally:
-        (cams, pre, paused, F.CFG_FEED_ALERT, F.CFG_FEED_NOTIFY, F.ha_event, cd._ha_api, cd._ha_notify) = saved
+        (cams, pre, paused, F.CFG_FEED_ALERT, F.CFG_FEED_PUSH, F.ha_event, cd._ha_api, cd._ha_notify) = saved
         cd.CAMERAS.clear(); cd.CAMERAS.update(cams)
         G._PRELOADS.clear(); G._PRELOADS.update(pre)
         G._PREWARM_PAUSED.clear(); G._PREWARM_PAUSED.update(paused)

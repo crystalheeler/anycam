@@ -1,6 +1,6 @@
 # AnyCam Build Plan
 
-**Compiled:** Updated 22 December 2026. Store version: 4.7.0 (C39-C41 feed health, C43, B114-B116, F14, go2rtc 1.11.0). B104 waits on CrystalHeeler.
+**Compiled:** Updated 23 December 2026. Store version: 4.7.1 (C44 Configuration tab sections, push switch). B104 waits on CrystalHeeler.
 **Purpose:** the open task list. Tickets are short summaries (CLAUDE.md rule 12); detail goes in docs/Plan-Ticket-Details.md. CLAUDE.md rule 7: read it before every build, and confirm the version and the scope with CrystalHeeler.
 
 `docs/BUILD_PLAN.html` is generated from this file by `docs/render_build_plan.py`; regenerate it after every change here.
@@ -92,6 +92,7 @@ Every ticket reads: Discovered (date, version, test system); Problem; Solution(s
 | Official go2rtc 1.11.0 in place of the patched 1.9.14 (B113 follow-up) | CrystalHeeler, 2026-12-17 | 4.7.0-rc1: 1.11.0 has both fixes; go2rtc/ removed; gate 7 checks upstream digests. Tests JJ1-JJ5 |
 | A Beta add-on for release candidates (F14) | CrystalHeeler, 2026-12-17: he installs only from the store | 4.7.0-rc1: AnyCam (Beta), slug camera_discovery_beta; publish-beta.cmd, beta-config.py; CLAUDE.md rule 13 |
 | go2rtc crashed when a viewer joined an RTSP MJPEG stream mid-picture, then again on restart (B113) | Found 2026-12-11 on Test System B (Enhanced View on an ESP32 board) | 4.6.2 (published 2026-12-12): AnyCam's own go2rtc 1.9.14 build with two patches (go2rtc/; upstream AlexxIT/go2rtc#2846); patch tests under -race; 150 live joins on a board, no crash. Gate checks the pinned digests |
+| The Configuration tab was one long list (C44) | CrystalHeeler, 2026-12-23: clear sections in his order, a push switch in place of the notify-services box, descriptions at least half shorter | 4.7.1 (published 2026-12-23): nested options and schema; run.sh moves the old settings over once; push goes to every mobile_app notify service. He approved a preview first. Tests KA5, KA20; gate 6 |
 | An ESP32 board with no stored format still got snapshots (B112) | Found 2026-12-11 on Test System B after 4.6.0 | 4.6.1 (published 2026-12-11): with no known codec the player adds mjpeg as its last try; MSE's codec mismatch starts it. Page check B112 |
 | Remove the classic engine (C21) | This plan, C21 | 4.6.0 (published 2026-12-11): MJPEG plays through go2rtc's mjpeg mode in Enhanced View and cards; the full-size decode, ladder, Quality Switch and adaptive_quality removed; snapshots only for unplayable H.265. Tests P0, G1, AN4, [Q], C21 page checks |
 | Automatic quality in Enhanced View (C37; C3 brought back) | CrystalHeeler, 2026-12-11: label by quality, step down after 10-20 s of poor video, back up on recovery, a manual menu | 4.5.0 (published 2026-12-11): the camera's streams are the levels; 10 poor seconds in 15 step down; 60 s steady steps up, the wait doubling to 10 min after a failed try; the Quality menu per camera and browser; LIVE-QUALITY log lines. Tests C37 in test_page.mjs, AY6 |
