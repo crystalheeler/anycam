@@ -217,6 +217,11 @@ from the changelog alone, and the section was lost. It was added back to
 
 ## 12. Build plan tickets are short summaries
 
+The build plan is private (CrystalHeeler, 2026-12-26): `docs/BUILD_PLAN.md`,
+`docs/BUILD_PLAN.html` and `docs/Plan-Ticket-Details.md` stay on CrystalHeeler's
+computer, are listed in `.gitignore`, and are never committed or pushed. A
+clone does not have them: ask for the current plan.
+
 Each open ticket in `docs/BUILD_PLAN.md` is a summary, in the shape
 Discovered / Problem / Solution(s), easiest solution first. Word limits:
 Item 12, Discovered 14, Problem 35, Solution(s) 35; the **Compiled:**
@@ -355,3 +360,9 @@ The old release zips (`archive/`), the old chat transcripts and the audit
 reports that held private items were removed on 2026-10-02, and the git
 history was rewritten to remove names and addresses (rule 9). Commit
 hashes from before that date no longer exist.
+
+On 2026-12-26 the history was rewritten again (CrystalHeeler's order): the
+build plan, a recording review and nine audit reports with details of the
+test systems left the repository, and addresses and zone names in the tests
+and the changelog became made-up ones. Commit hashes from 2026-09-28 to
+2026-12-26 changed.

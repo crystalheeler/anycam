@@ -20,3 +20,9 @@ _build/
 staging/
 *.tmp
 go2rtc/out/
+
+# Private: kept on CrystalHeeler's computer only (CLAUDE.md rules 9 and 12)
+docs/BUILD_PLAN.md
+docs/BUILD_PLAN.html
+docs/Plan-Ticket-Details.md
+docs/Recording_Review_*
