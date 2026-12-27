@@ -6877,6 +6877,11 @@ async def test_420():
     check("AZ2 B92 go2rtc asks no STUN server; B93 it offers only the add-on's addresses",
           conf["webrtc"]["ice_servers"] == [] and conf["webrtc"]["filters"] == {"ips": ["192.168.50.10", "172.20.5.6"]}
           and conf["webrtc"]["listen"] == ":28555", str(conf["webrtc"]))
+    # 4.7.3 (B95): go2rtc keeps 172.16.0.0/12 from the viewer unless it is named
+    check("AZ2 B95 an address go2rtc hides as Docker (a VPN's) is named as a candidate, the others are not",
+          conf["webrtc"].get("candidates") == ["172.20.5.6:28555"], str(conf["webrtc"]))
+    conf = json.loads(cd._go2rtc_config(["192.168.50.10", "172.32.0.5", "100.64.1.2", "fd00:1::6"]))
+    check("AZ2 ... no such address: no candidates entry", "candidates" not in conf["webrtc"], str(conf["webrtc"]))
     conf = json.loads(cd._go2rtc_config())
     check("AZ2 ... with no address found: no STUN server, go2rtc picks the addresses",
           conf["webrtc"] == {"listen": ":28555", "ice_servers": []}, str(conf["webrtc"]))
