@@ -128,6 +128,7 @@ Object.assign(globalThis, {
   displayName: c => c.name,
   // 4.7.0 (C39, C41): the feed light and the keyframe reading live outside the block
   _kfStart: () => {}, _kfShow: () => {}, _feedFocusPaint: () => {},
+  _zoneBusy: () => false, _focusTimer: 0,        // 4.7.2 (B117): in the focus block
   esc: s => String(s).replace(/</g, '&lt;'),
   fetch: async (url) => { calls.fetch.push(url); return {json: async () => globalThis.__nextInfo}; },
 });
@@ -337,10 +338,11 @@ console.log('\n[N] after the first frame');
 s = mount();
 ev('open', ['mse', 'webrtc']);
 advance(3000);
-s.el.video = {videoWidth: 640, videoHeight: 360, readyState: 4, getVideoPlaybackQuality: () => ({totalVideoFrames: 1})};
+s._f = 1;
+s.el.video = {videoWidth: 640, videoHeight: 360, readyState: 4, getVideoPlaybackQuality: () => ({totalVideoFrames: s._f})};
 ev('playing');
 check('playing marks the session played', live() && live().played === true);
-advance(40000);
+for (let i = 0; i < 40; i++) { s._f += 20; advance(1000); }
 check('watchdog cleared once playing (no fall back at 43 s)', live() !== null);
 ev('error', 'mse: something');
 ev('close'); ev('close'); ev('close');
@@ -361,6 +363,140 @@ check('stats backup: loading message hidden', loading() === 'none');
 s._f = 50; advance(1000);
 check('stats: fps measured as frames per second', live().fps === 25);
 check('info bar shows resolution and fps', DOM['focus-info'].innerHTML.includes('3840x2160 · 25 fps'));
+
+console.log('\n[B117] live video comes back by itself (4.7.2)');
+{
+  const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+  const reports = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.fetch.push(url);
+    if (/live_fail$/.test(url)) reports.push(JSON.parse(opts.body));
+    return {json: async () => globalThis.__nextInfo};
+  };
+  const quiet = p => { p.el.ondisconnect = () => { p._disconnected = true; }; p.el.remove = () => { p._removed = true; }; return p; };
+  const frames = (p, n) => { p._f = n; p.el.video = {videoWidth: 640, videoHeight: 360, readyState: 4,
+    getVideoPlaybackQuality: () => ({totalVideoFrames: p._f, droppedVideoFrames: 0})}; };
+  const wrap = DOM['focus-video'], still = DOM['focus-img'];
+  const down = {ok: false, reason: 'go2rtc is not running', retry: true};
+  const up = {ok: true, stream: 's0', profile: 0, codec: 'h264'};
+
+  // go2rtc restarts while Enhanced View opens
+  globalThis.__nextInfo = down;
+  s = mount({codec: 'h264'});
+  ev('error', 'anycam: go2rtc unreachable');
+  check('B117 the message says live video comes back by itself',
+        live() === null && calls.poll.length === 1 && calls.toast[0][0].includes('comes back by itself'));
+  g("_focusEngine = 'basic'");
+  calls.toast.length = 0;
+  calls.fetch.length = 0;
+  advance(4900); await settle();
+  check('B117 no try before 5 s', !calls.fetch.some(u => /go2rtc\/focus/.test(u)));
+  advance(200); await settle();
+  check('B117 5 s later it asks again; go2rtc is still down: snapshots stay, no message',
+        calls.fetch.filter(u => /go2rtc\/focus/.test(u)).length === 1 && live() === null
+        && still.style.display === '' && calls.toast.length === 0);
+  check('B117 ... the add-on log is told', reports.at(-1).where === 'enhanced view again', JSON.stringify(reports.at(-1)));
+  globalThis.__nextInfo = up;
+  advance(10100); await settle();
+  let t = live();
+  check('B117 the next try, 10 s later, starts a player behind the snapshots',
+        t && t.again && wrap.style.opacity === '0' && wrap.style.display === 'block'
+        && still.style.display === '' && !calls.fetch.some(u => /snap\/focus/.test(u)));
+  quiet(t);
+  advance(15100); await settle();
+  check('B117 ... no picture in 15 s: the player goes, snapshots stay, no message',
+        live() === null && t._disconnected && t._removed && wrap.style.opacity === ''
+        && still.style.display === '' && calls.toast.length === 0 && calls.poll.length === 1);
+  advance(20100); await settle();
+  t = quiet(live());
+  frames(t, 1);
+  ev('playing');
+  check('B117 the first picture takes the snapshots\' place',
+        live() === t && t.played && !t.again && wrap.style.opacity === '' && still.style.display === 'none'
+        && g('_focusEngine') === 'go2rtc' && g('_liveAgain') === null
+        && DOM['focus-info'].innerHTML.includes('640x360'));
+  check('B117 ... the add-on is told, and the user',
+        calls.fetch.some(u => /snap\/focus\/cam1\?engine=go2rtc$/.test(u))
+        && reports.at(-1).where === 'enhanced view back' && calls.toast.length === 1 && calls.toast[0][1] === false);
+
+  // go2rtc restarts while the video plays: the counter stops
+  for (let i = 0; i < 5; i++) { t._f += 20; advance(1000); }
+  ev('close');
+  advance(19000); await settle();
+  check('B117 playing, then 19 s with no new picture: the player reconnects by itself', live() === t);
+  advance(1100); await settle();
+  check('B117 ... after 20 s: snapshots, and new tries',
+        live() === null && calls.poll.length === 2 && g('_liveAgain') !== null
+        && calls.toast.at(-1)[0].includes('video stopped'));
+  advance(5100); await settle();
+  t = quiet(live());
+  check('B117 ... the first of them after 5 s', t.again && t.again.tries === 1);
+
+  // a failure that repeats ends the tries
+  ev('open', ['mse', 'webrtc']);
+  ev('error', 'webrtc/offer: x'); ev('error', 'mse: streams: codecs not matched: video:H265');
+  await settle();
+  check('B117 a codec this browser cannot play: no more tries', g('_liveAgain') === null && live() === null
+        && reports.at(-1).where === 'enhanced view stop' && !!declined()['cam1']);
+  g("delete _go2rtcDeclined['cam1']");
+
+  // the camera is away: go2rtc sends an error for every mode, but that passes
+  s = mount({codec: 'h264'});
+  ev('open', ['mse', 'webrtc']);
+  ev('error', 'mse: streams: producer reconnecting'); ev('error', 'webrtc/offer: streams: producer reconnecting');
+  check('B117 every mode failed because the camera is away: not remembered, new tries',
+        live() === null && !declined()['cam1'] && g('_liveAgain') !== null && calls.poll.length === 1);
+
+  // an answer that no later try changes
+  s = mount({codec: 'h264'});
+  ev('error', 'anycam: x');
+  globalThis.__nextInfo = {ok: false, reason: 'this camera is not an RTSP stream'};
+  advance(5100); await settle();
+  check('B117 the add-on says this camera has no such stream: no more tries', g('_liveAgain') === null);
+
+  // hidden page and open zone window wait; closing ends it
+  globalThis.__nextInfo = up;
+  s = mount({codec: 'h264'});
+  ev('error', 'anycam: x');
+  calls.fetch.length = 0;
+  document.hidden = true; advance(60000); await settle(); document.hidden = false;
+  globalThis._zoneBusy = () => true; advance(5100); await settle(); globalThis._zoneBusy = () => false;
+  check('B117 a hidden page and an open zone window: no try', !calls.fetch.some(u => /go2rtc\/focus/.test(u)));
+  g('_focusSession++');
+  advance(120000); await settle();
+  check('B117 Enhanced View closed: no try', !calls.fetch.some(u => /go2rtc\/focus/.test(u)) && g('_liveAgain') === null);
+
+  // tries settle at one a minute
+  globalThis.__nextInfo = down;
+  s = mount({codec: 'h264'});
+  ev('error', 'anycam: x');
+  calls.fetch.length = 0;
+  for (let i = 0; i < 605; i++) { advance(1000); await settle(); }
+  const n = calls.fetch.filter(u => /go2rtc\/focus/.test(u)).length;
+  check('B117 a camera that stays away: 5, 10, 20, 30, then every 60 s', n === 13, String(n));
+
+  // a step down whose way back is not available either
+  s = quiet(mount({codec: 'h264'}));
+  g(`_go2rtc.q = _qualityState([{profile: 0, name: 'High'}, {profile: 1, name: 'Low'}], 1, 0); _go2rtc.q.back = 0`);
+  advance(15100); await settle();
+  check('B117 a level with no picture, and the level before not available: snapshots, not a dead player',
+        live() === null && calls.poll.length === 1 && g('_liveAgain') !== null);
+  g('_liveAgainStop()');
+
+  // two levels, and the camera is away: one way back, then snapshots
+  globalThis.__nextInfo = up;
+  s = quiet(mount({codec: 'h264'}));
+  g(`_go2rtc.q = _qualityState([{profile: 0, name: 'High'}, {profile: 1, name: 'Low'}], 1, 0); _go2rtc.q.back = 0`);
+  ev('error', 'streams: producer reconnecting'); await settle();
+  t = quiet(live());
+  ev('error', 'streams: producer reconnecting'); await settle();
+  check('B117 the camera is away on both levels: snapshots, not the two in turns',
+        t !== s && live() === null && calls.poll.length === 1 && g('_liveAgain') !== null);
+  g('_liveAgainStop()');
+  globalThis.__nextInfo = undefined;
+  globalThis.fetch = realFetch;
+}
 
 console.log('\n[C37] automatic quality');
 {

@@ -4447,6 +4447,16 @@ async def test_372():
           and "Smart Codec" in line and "I-frame interval" in line)
     check("AK7 ... other reasons carry no advice",
           "Smart Codec" not in cd._live_fail_line("cam1", "enhanced view", "connection closed\nx"))
+    # 4.7.2 (B117): Enhanced View's tries behind the snapshots
+    lines = {w: cd._live_fail_line("cam1", w, "no video within 15 s (the camera did not answer)")
+             for w in ("enhanced view", "enhanced view again", "enhanced view stop", "enhanced view back")}
+    check("AK7 B117: the log says snapshots, keeps trying, stays, or is back",
+          "enhanced view shows snapshots" in lines["enhanced view"]
+          and "1 minute" not in lines["enhanced view"]
+          and "keeps trying" in lines["enhanced view again"]
+          and "stays on snapshots" in lines["enhanced view stop"]
+          and "is back on live video" in lines["enhanced view back"]
+          and all(w in cd.LIVE_FAIL_WHERE for w in lines), str(lines))
 
     class Req:
         def __init__(self, body):
