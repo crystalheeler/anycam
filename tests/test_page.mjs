@@ -1243,6 +1243,24 @@ console.log('\n[C22] 3.7.0-rc2.0 the zone window moves and folds');
   g('zonePanelDragStart')({clientX: 0, clientY: 0, pointerId: 2, button: 0, target: {id: 'zone-fold'}, preventDefault() {}});
   check('C22 ... a press on the fold button is not a drag', head.onpointermove === null);
   panel.style = {}; delete _store['anycam.zonePanel'];
+
+  // 5.0.0-rc5: the X, and the place on a phone
+  g('zonePanelDragStart')({clientX: 0, clientY: 0, pointerId: 3, button: 0, target: {id: 'zone-x'}, preventDefault() {}});
+  check('5.0.0-rc5 a press on the X is not a drag', head.onpointermove === null);
+  const newZe = dirty => g(`_ze = {camId: 'cam1', zones: [], press: 0, cancelArmed: 0, dirty: ${dirty}}`);
+  cls.add('zp-folded'); newZe(true); g('zoneX()');
+  check('5.0.0-rc5 the X with unsaved changes unfolds the window and names Done and Cancel',
+        g('_ze') !== null && !cls.has('zp-folded') && /Done.*Cancel/.test(DOM['zone-hint'].textContent));
+  cls.add('zp-folded'); newZe(false); g('zoneX()');
+  check('5.0.0-rc5 the X closes a folded window with no changes', g('_ze') === null && panel.style.display === 'none');
+  const width = window.innerWidth;
+  DOM['focus-bar'] = el('focus-bar', {offsetHeight: 108});
+  panel.style = {}; delete _store['anycam.zonePanel'];
+  window.innerWidth = 360; g('_zonePanelRestore()');
+  check('5.0.0-rc5 on a phone the window opens above the bar', panel.style.bottom === '116px');
+  window.innerWidth = width; g('_zonePanelRestore()');
+  check('5.0.0-rc5 ... and on a wide screen at its usual place', panel.style.bottom === '');
+  delete DOM['focus-bar']; panel.style = {}; cls.clear(); delete _store['anycam.zonePanel'];
 }
 
 console.log('\n[D3] 3.1.0 card order');

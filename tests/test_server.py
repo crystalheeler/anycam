@@ -4223,6 +4223,12 @@ async def test_370_rc2():
           'id="zone-head" onpointerdown="zonePanelDragStart(event)"' in html
           and 'id="zone-fold" onclick="zoneFold()"' in html
           and "#zone-panel.zp-folded > :not(.zp-head){display:none}" in html)
+    check("AI3 5.0.0-rc5: an X in the title bar; Show zones is not hidden on a phone; Done stays in view",
+          'id="zone-x" onclick="zoneX()"' in html
+          and "label.fz-show{display:none}" not in html
+          and re.search(r"\.zp-end\{[^}]*position:sticky", html))
+    check("AI3 ... the outlines follow a video that changes its shape",
+          "document.addEventListener('resize', () => { if (_ze || _zoneShow) _zoneLayout(); }, true);" in cd._JS)
     check("AI4 D4: the drop place is a line between the cards, not a lit side",
           'id="card-drop-line"' in html and "drop-before" not in html and "drop-before" not in cd._JS)
 
