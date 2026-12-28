@@ -129,6 +129,7 @@ Object.assign(globalThis, {
   // 4.7.0 (C39, C41): the feed light and the keyframe reading live outside the block
   _kfStart: () => {}, _kfShow: () => {}, _feedFocusPaint: () => {},
   _zoneBusy: () => false, _focusTimer: 0,        // 4.7.2 (B117): in the focus block
+  _focusLeaveStop: () => {},                     // 4.7.4 (B118): in the focus block
   esc: s => String(s).replace(/</g, '&lt;'),
   fetch: async (url) => { calls.fetch.push(url); return {json: async () => globalThis.__nextInfo}; },
 });
@@ -932,6 +933,36 @@ check('basic: the classic engine is gone from the page code',
 await g('closeFocus()');
 check('close: loading hidden and picture visibility reset',
       loading() === 'none' && img.style.visibility === '');
+{ // 4.7.4 (B118): X closes Enhanced View with no connection to the add-on
+  const realFetch = globalThis.fetch;
+  let leaves = 0, aborted = 0, answer = 'hang';
+  globalThis.fetch = (url, opts) => {
+    if (!(url.endsWith('/snap/focus') && opts.method === 'DELETE')) return realFetch(url, opts);
+    leaves++;
+    if (answer === 'ok') return Promise.resolve({ok: true});
+    return new Promise((_, no) => opts.signal.addEventListener('abort', () => { aborted++; no(new Error('aborted')); }));
+  };
+  const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+  g("document.getElementById('focus-overlay').style.display = 'flex'; _focusCamId = 'cam2'");
+  g('closeFocus()');
+  check('B118 the add-on does not answer: X closes Enhanced View at once',
+        DOM['focus-overlay'].style.display === 'none' && g('_focusCamId') === null && leaves === 1);
+  await settle(); advance(5100); await settle();
+  check('B118 ... a request without an answer ends after 5 s', aborted === 1 && leaves === 1);
+  answer = 'ok';
+  advance(3100); await settle();
+  check('B118 ... and is sent again until the add-on has it', leaves === 2 && g('_focusLeaveReq') === null);
+  advance(60000); await settle();
+  check('B118 ... then no more', leaves === 2);
+  answer = 'hang';
+  g('_focusLeave()'); await settle();
+  g('_focusLeaveStop()'); await settle(); advance(60000); await settle();
+  check('B118 opening Enhanced View again ends an old request', leaves === 3 && aborted === 2);
+  g('_focusLeave()');
+  for (let i = 0; i < 40; i++) { advance(8100); await settle(); }
+  check('B118 it gives up after 20 tries', leaves === 23 && g('_focusLeaveReq') === null, String(leaves));
+  globalThis.fetch = realFetch;
+}
 check('close: manual controls gone from the page code',
       ['focusPickRes', 'focusPickFps', 'focusResetAuto', '_loadFocusProfiles', '_applyFocusTier']
         .every(f => g('typeof ' + f) === 'undefined'));
