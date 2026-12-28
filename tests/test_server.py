@@ -7652,7 +7652,7 @@ async def test_440():
         msrc = Path(M.__file__).read_text(encoding="utf-8")
         check("DD12 D11 recordings send motion_started and recording_saved; one arming path",
               "'ha_event'," in msrc and 'ha_event(camera_id, "motion_started"' in msrc
-              and "labels_recording_saved(camera_id, base, parts)" in msrc      # 5.0.0 (C45): it sends the event
+              and "labels_recording_saved(camera_id, parts)" in msrc            # 5.0.0 (C45): it sends the event
               and "enabled = await set_armed(camera_id" in msrc)
 
         # DD13 the add-on's config: Home Assistant's folder, discovery; the package carries the integration
@@ -8259,60 +8259,104 @@ async def test_470():
 
 # ── LA. 5.0.0 (C45): Person, Animal and Vehicle labels on recordings ─────────
 FAKE_LABEL_WORKER = """
-import json, os, sys, time
+import json, sys, time
 print(json.dumps({"ready": True}), flush=True)
-for line in sys.stdin:
-    path = json.loads(line)["path"]
-    name = os.path.basename(path)
-    if "crash" in name:
+while line := sys.stdin.buffer.readline():
+    ask = json.loads(line)
+    say = sys.stdin.buffer.read(ask["bytes"]).decode()
+    if say == "crash":
         sys.exit(3)
-    if "hang" in name:
+    if say == "hang":
         time.sleep(60)
-    if "broken" in name:
-        print(json.dumps({"path": path, "error": "moov atom not found"}), flush=True)
-        continue
-    kinds = open(path).read().split()
-    found = [[k, .9, .1, .1, .2, .2 + n / 10, 0] for n, k in enumerate(kinds)]
-    print(json.dumps({"path": path, "pictures": 4, "found": found}), flush=True)
+    print(say if say.startswith("{") else json.dumps({"error": "no picture"}), flush=True)
 """
 
 
+class _FakeBuf:
+    """A recording stream's buffer whose newest keyframe the test sets."""
+    def __init__(self):
+        self.key = None
+
+    def show(self, *finds, raw=None):
+        t = max(time.monotonic(), (self.key or (0,))[0] + 1e-6)
+        self.key = (t, (raw or json.dumps({"found": [list(f) for f in finds]})).encode())
+
+    def keyframe(self):
+        return self.key
+
+
 async def test_500():
-    print("\n[LA] 5.0.0 C45 object recognition labels in the names of recordings")
+    print("\n[LA] 5.0.0 C45 the AI in motion detection")
     L, Z, D = (sys.modules[m] for m in ("anycam_labels", "anycam_zones", "anycam_disk"))
     M, U, HA = (sys.modules[m] for m in ("anycam_motion", "anycam_upload", "anycam_ha"))
 
-    # LA1 the names, and everything that reads them
+    # LA1 everything that reads a recording's name
     base = "Porch-Front-Door-20261228-101500"
-    check("LA1 labels are read from the end of a recording's name only",
-          L.labels_in(base + "-animal,person.mp4") == ["animal", "person"]
-          and L.labels_in(base + "-part12-person.mp4") == ["person"]
-          and L.labels_in(base + ".mp4") == [] and L.labels_in(base + "-part02.mp4") == []
-          and L.labels_in("Lot-vehicle.mp4") == [] and L.labels_in("Lot-person-20261228-101500.mp4") == [])
     Z.REC_ZONES[base] = "Front-Door"
-    check("LA1 ... a labelled file keeps its zone, and Overwrite still knows it as a recording",
+    check("LA1 a named file keeps its zone, and Overwrite still knows it as a recording",
           all(Z.rec_zone_for(base + x) == "Front-Door" for x in
               (".mp4", "-person.mp4", "-part02.mp4", "-part02-animal,person.mp4"))
           and all(D.REC_NAME.search(base + x) for x in ("-animal,person.mp4", "-part02-vehicle.mp4", ".mp4"))
           and not D.REC_NAME.search(base + "-party.mp4") and not D.REC_NAME.search("holiday-person.mp4"))
     Z.REC_ZONES.pop(base)
 
-    # LA2 which labels: alphabetical, each once; a parked vehicle is not one
-    car = [.10, .10, .30, .30]
-    parked = [["vehicle", .8, *car, n] for n in range(4)]
-    check("LA2 a vehicle in the same place in every picture is parked: no label",
-          L.choose_labels({"pictures": 4, "found": parked}) == [])
-    faint = [parked[0], ["vehicle", .22, *car, 1], *parked[2:]]
-    check("LA2 ... also when the model is less sure of it in one picture; a faint find alone is no label",
-          L.choose_labels({"pictures": 4, "found": faint}) == []
-          and L.choose_labels({"pictures": 4, "found": [["person", .39, *car, 0]]}) == [])
-    check("LA2 ... one that arrives, or drives past a parked one, is a label",
-          L.choose_labels({"pictures": 4, "found": parked[2:]}) == ["vehicle"]
-          and L.choose_labels({"pictures": 4, "found": parked + [["vehicle", .7, .6, .6, .8, .8, 1]]}) == ["vehicle"])
-    check("LA2 ... a person or an animal that sits still is one; sorted, each once",
-          L.choose_labels({"pictures": 4, "found": [["person", .9, *car, n] for n in range(4)] * 2
-                           + [["animal", .5, .5, .5, .6, .6, n] for n in range(4)]}) == ["animal", "person"]
-          and L.choose_labels({}) == [])
+    # LA2 what counts: a parked vehicle does not
+    car, away = [.10, .10, .30, .30], [.6, .6, .8, .8]
+
+    def pics(*finds, views=(L.WHOLE,)):
+        return [{"time": n, "views": list(views), "found": [[k, s, *b, L.WHOLE, inside] for k, s, b, inside in f]}
+                for n, f in enumerate(finds)]
+
+    def kinds(p):
+        return sorted({k for one in L.recognized(p) for k in one})
+    parked = [("vehicle", .8, car, True)]
+    faint = [("vehicle", .22, car, True)]
+    check("LA2 a parked vehicle does not count, also when the model is less sure of it in one picture",
+          kinds(pics(*[parked] * 4)) == [] and kinds(pics(parked, faint, parked, parked)) == []
+          and kinds(pics(*[parked] * 6, [], *[parked] * 6)) == [])
+    check("LA2 ... one picture alone cannot tell; one that arrives, leaves or drives past counts",
+          kinds(pics(parked)) == [] and kinds(pics([], *[parked] * 20)) == ["vehicle"]
+          and kinds(pics(*[parked] * 20, [], [])) == ["vehicle"]
+          and kinds(pics(parked, parked + [("vehicle", .7, away, True)], parked)) == ["vehicle"])
+    check("LA2 ... a picture that does not show the place says nothing about it",
+          kinds(pics(parked) + pics([], [], views=([.5, .5, 1, 1],))) == [])
+    check("LA2 ... a person or an animal that sits still counts; a faint find or one outside the area does not",
+          kinds(pics(*[[("person", .9, car, True), ("animal", .5, away, True)]] * 4)) == ["animal", "person"]
+          and kinds(pics([("person", .39, car, True), ("animal", .9, away, False)])) == [])
+
+    # LA3 where the AI looks, and what is inside
+    square = lambda name, x1, y1, x2, y2, level=63: {
+        "name": name, "level": level, "closed": True, "points": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]}
+    zones = {"zones": [square("Yard", .1, .4, .5, .9), square("Street", .6, 0, 1, .3, 0)], "zones_only": False}
+    try:
+        whole = L.watched_cells("z1", False)
+        Z.set_zones("z1", zones)
+        inzone, outside = L.watched_cells("z1", True), L.watched_cells("z1", False)
+        feet, street, far = [.3, .1, .36, .5], [.7, .1, .8, .2], [.6, .5, .7, .9]
+        check("LA3 a find counts by its feet or a quarter of it inside the zones that are on",
+              L.counts_here(feet, inzone) and L.counts_here([.45, .5, .6, .95], inzone)
+              and not L.counts_here(far, inzone) and not L.counts_here(street, inzone))
+        check("LA3 ... motion outside the zones: everywhere but a zone that is off; no zones: everywhere",
+              whole is None and L.counts_here(street, None) and L.counts_here(far, outside)
+              and L.counts_here(feet, outside) and not L.counts_here(street, outside))
+        flags = bytearray(128 * 96)
+        for y in range(60, 64):
+            for x in range(30, 34):
+                flags[y * 128 + x] = 1
+        flags[5 * 128 + 100] = 1                       # one cell of noise
+        flags[5 * 128 + 90] = flags[5 * 128 + 91] = 1  # movement in the street
+        ms = {"recording": True, "rec_zone_list": ["Yard"], "moving": flags}
+        views = L.views_for("z1", ms)
+        near = views[-1]
+        check("LA3 ... it looks at the zones, and closely at what moves in them",
+              len(views) == 2 and views[0][0] < .1 and views[0][3] > .9 and views[0][2] < .6
+              and near[0] < .24 and near[2] > .26 and near[1] < .63 < near[3]
+              and abs(near[2] - near[0] - L.CLOSE_UP_MIN) < .001, str(views))
+        check("LA3 ... no close-up without movement, or when nearly everything moves",
+              len(L.views_for("z1", {**ms, "moving": bytearray(128 * 96)})) == 1
+              and L.close_up(bytes([1]) * (64 * 48), None) is None and L.close_up(None, None) is None)
+    finally:
+        Z.set_zones("z1", None)
 
     folder = SCRATCH / "labels" / "porch"
     folder.mkdir(parents=True, exist_ok=True)
@@ -8320,154 +8364,163 @@ async def test_500():
     worker.write_text(FAKE_LABEL_WORKER, encoding="utf-8")
     model.write_bytes(b"x")
     ups, events = [], []
-    saved = (L.WORKER, L.MODEL, L.CFG_LABELS, L.ha_event, L.anycam_upload.enqueue, L.THERMAL,
-             L.FILE_TIMEOUT_S, U.target_for, dict(M._MOTION))
+    saved = (L.WORKER, L.MODEL, L.CFG_LABELS, L.ha_event, U.enqueue, L.THERMAL, L.LOOK_TIMEOUT_S, dict(M._MOTION))
+    person, cat, still = (["person", .9, .1, .1, .2, .3, 0], ["animal", .6, .5, .5, .6, .6, 0],
+                          ["vehicle", .9, .7, .7, .9, .9, 0])
     try:
-        L.WORKER, L.THERMAL = worker, SCRATCH / "no-thermal"
-        L.ha_event = lambda cid, kind, data: events.append((cid, kind, [f.name for f in data["files"]], data["labels"]))
+        L.WORKER, L.THERMAL, L.MODEL, L.CFG_LABELS = worker, SCRATCH / "no-thermal", model, True
+        L.ha_event = lambda cid, kind, data: events.append((cid, kind, data))
         U.enqueue = lambda cid, files: ups.append((cid, [f.name for f in files]))
+        M._MOTION.clear()
+        L._EVENTS.clear()
 
-        def rec(name, kinds=""):
-            p = folder / name
-            p.write_text(kinds, encoding="utf-8")
-            return p
+        def motion(cid):
+            M._MOTION[cid] = {"enabled": True, "recording": False, "hold": {"zone": None}, "tsbuf": _FakeBuf(),
+                              "rec_zone": None}
+            L.labels_motion(cid, new=True)
+            return M._MOTION[cid]
 
-        async def drain():
-            for _ in range(50):
-                if not await L.label_step():
-                    return
-
-        def names(stem):
+        def finish(cid, stem, *parts):
+            """The recording ends; parts: the seconds from now each file was closed."""
+            names = [f"{stem}-part{n:02d}.mp4" for n in range(1, len(parts) + 1)]
+            for name, ago in zip(names, parts):
+                (folder / name).write_bytes(b"x")
+                os.utime(folder / name, (time.time() + ago,) * 2)
+            M._MOTION[cid].update(clip_base=stem, clip_path=folder / names[0])
+            M._motion_finish_files(cid, M._MOTION[cid])
+            M._MOTION[cid]["recording"] = False
             return sorted(p.name for p in folder.glob(f"{stem}*"))
 
-        # LA3 no model (or switched off): saved and uploaded at once, as before 5.0.0
-        L.MODEL = SCRATCH / "missing.onnx"
-        L.labels_recording_saved("c1", "A-20261228-100000", [rec("A-20261228-100000.mp4", "person")])
-        L.MODEL, L.CFG_LABELS = model, False
-        L.labels_recording_saved("c1", "A-20261228-100001", [rec("A-20261228-100001.mp4", "person")])
-        L.CFG_LABELS = True
-        check("LA3 no model, or the setting off: uploaded and announced at once, the name unchanged",
-              ups == [("c1", ["A-20261228-100000.mp4"]), ("c1", ["A-20261228-100001.mp4"])]
-              and [e[3] for e in events] == [[], []] and not L._LINE, str((ups, events)))
-        ups.clear(); events.clear()
-
-        # LA4 the normal way: nothing goes out before the name is final
-        b = "B-20261228-100000"
-        L.labels_recording_saved("c1", b, [rec(b + ".mp4", "person animal person")])
-        before = (list(ups), list(events))
-        U.target_for = lambda cid: {"x": 1}
-        waits = L.waiting_files()
-        U.target_for = saved[7]
-        on_disk = json.loads((cd.DATA_DIR / "label_queue.json").read_text(encoding="utf-8"))
-        await drain()
-        check("LA4 the labels go to the end of the name, comma-separated, then upload and event",
-              before == ([], []) and names(b) == [b + "-animal,person.mp4"]
-              and ups == [("c1", [b + "-animal,person.mp4"])]
-              and events == [("c1", "recording_saved", [b + "-animal,person.mp4"], ["animal", "person"])],
-              str((before, names(b), ups, events)))
-        check("LA4 ... a file that waits for its upload is safe from Overwrite and from a restart",
-              waits == {str(folder / (b + ".mp4"))} and on_disk[0]["base"] == b
-              and json.loads((cd.DATA_DIR / "label_queue.json").read_text(encoding="utf-8")) == [], str((waits, on_disk)))
-        ups.clear(); events.clear()
-
-        # LA5 a long recording: finished parts are labelled while it still records
-        b = "C-20261228-100000"
-        parts = [rec(f"{b}-part01.mp4", "person"), rec(f"{b}-part02.mp4", ""), rec(f"{b}-part03.mp4", "vehicle")]
-        M._MOTION["c1"] = ms = {"recording": True, "clip_base": b, "clip_path": parts[0]}
-        await drain()
-        during = names(b)
-        check("LA5 during a long recording its finished parts get labels, the open one does not",
-              during == [f"{b}-part01-person.mp4", f"{b}-part02.mp4", f"{b}-part03.mp4"] and not ups and not events,
+        # LA4 one event, live
+        ms = motion("c1")
+        ms["tsbuf"].show(person, still)
+        looked = [await L.look_step(), await L.look_step()]
+        early = (list(ms["labels"]), list(events))
+        ms["recording"], ms["hold"] = True, None
+        L.labels_motion("c1")                          # the recording starts: the same event goes on
+        ms["tsbuf"].show(person, cat, still)
+        await L.look_step()
+        during = (list(ms["labels"]), [(e[1], e[2]["label"]) for e in events], list(ups))
+        check("LA4 it looks from the first motion on, at each keyframe once",
+              looked == [True, False] and early == (["person"], []), str((looked, early)))
+        check("LA4 ... Home Assistant hears of each kind once while it still records; a parked car is none",
+              during == (["animal", "person"], [("object_detected", "animal"), ("object_detected", "person")], []),
               str(during))
-        ms["recording"] = False
-        M._motion_finish_files("c1", ms)
-        await drain()
-        want = [f"{b}-part01-person.mp4", f"{b}-part02.mp4", f"{b}-part03-vehicle.mp4"]
-        check("LA5 ... at the end one event with every part in order and all labels",
-              ups == [("c1", want)] and events == [("c1", "recording_saved", want, ["person", "vehicle"])],
-              str((ups, events)))
+        got = finish("c1", "A-20261228-100000", 1)
+        last = events[-1]
+        check("LA4 ... the file gets its name as it closes, then upload and recording_saved",
+              got == ["A-20261228-100000-animal,person.mp4"] and ups == [("c1", got)]
+              and last[1] == "recording_saved" and last[2]["labels"] == ["animal", "person"]
+              and not L._EVENTS and ms["labels"] == [], str((got, ups, last)))
         ups.clear(); events.clear()
 
-        # LA5b it ended while its next part had only just begun: one file, labelled already
-        b = "D-20261228-100000"
-        rec(f"{b}-part01-person.mp4", "person")
-        ms.update(clip_base=b, clip_path=folder / f"{b}-part01.mp4")
-        M._motion_finish_files("c1", ms)
-        await drain()
-        check("LA5 ... a lone part loses its number, not its labels, and is not looked at twice",
-              names(b) == [f"{b}-person.mp4"] and events[0][2:] == ([f"{b}-person.mp4"], ["person"]),
-              str((names(b), events)))
+        # LA5 a long recording: each file by what was seen while it was recorded
+        ms = motion("c1")
+        ms["recording"], ms["hold"] = True, None
+        for find in (person, cat):
+            ms["tsbuf"].show(find)
+            await L.look_step()
+        event = L._EVENTS["c1"]
+        event["pictures"][0]["time"], event["pictures"][1]["time"] = time.time() - 50, time.time() - 5
+        got = finish("c1", "B-20261228-100000", -30, -10, 0)
+        check("LA5 each part of a long recording is named after what it shows",
+              got == ["B-20261228-100000-part01-person.mp4", "B-20261228-100000-part02.mp4",
+                      "B-20261228-100000-part03-animal.mp4"] and ups == [("c1", got)]
+              and events[-1][2]["labels"] == ["animal", "person"], str(got))
         ups.clear(); events.clear()
 
-        # LA5c the recording ends while one of its parts is being looked at
-        b = "E-20261228-100000"
-        parts = [rec(f"{b}-part01.mp4", "person"), rec(f"{b}-part02.mp4", "")]
-        ms.update(recording=True, clip_base=b, clip_path=parts[0])
-        real_ask = L._ask
-        async def ask_and_end(path):
-            if ms["recording"]:
-                ms["recording"] = False
-                M._motion_finish_files("c1", ms)
-            return await real_ask(path)
-        L._ask = ask_and_end
+        # LA6 two cameras take turns, each with its newest picture
+        one, two = motion("c1"), motion("c2")
+        asked, real_ask = [], L._ask
+        async def note(picture, views):
+            asked.append(json.loads(picture)["found"][0][0])
+            return await real_ask(picture, views)
+        L._ask = note
         try:
-            await drain()
+            for n in range(2):
+                one["tsbuf"].show(["person", .1, 0, 0, .1, .1, 0])
+                one["tsbuf"].show(person)
+                two["tsbuf"].show(cat)
+                await L.look_step()
+                await asyncio.sleep(0.03)              # Windows' clock ticks every 16 ms
+                one["tsbuf"].show(person)
+                await L.look_step()
+                await asyncio.sleep(0.03)
         finally:
             L._ask = real_ask
-        check("LA5 ... one that ends during the look still gets that label, once",
-              names(b) == [f"{b}-part01-person.mp4", f"{b}-part02.mp4"] and len(events) == 1
-              and events[0][3] == ["person"], str((names(b), events)))
-        ups.clear(); events.clear()
+        check("LA6 two cameras take turns", sorted(asked[:2]) == ["animal", "person"]
+              and sorted(asked[2:]) == ["animal", "person"], str(asked))
 
-        # LA6 failures: the recording always goes on
-        b = "F-20261228-100000-broken"
-        L.labels_recording_saved("c1", "F", [rec(b + ".mp4")])
-        await drain()
-        broken_ok = names("F-") == [b + ".mp4"] and len(events) == 1 and L.available()
-        L.labels_recording_saved("c1", "G", [rec("G-20261228-100000-crash.mp4"), rec("G-20261228-100001.mp4", "person")])
-        await drain()
-        crash = (names("G-"), len(events), L.available())
-        L._WORKER["retry_at"] = 0.0
-        L.FILE_TIMEOUT_S = 0.5
-        L.labels_recording_saved("c1", "H", [rec("H-20261228-100000-hang.mp4")])
-        await drain()
-        hang = (names("H-"), len(events), L.available(), L._WORKER["proc"])
-        L._WORKER["retry_at"] = 0.0
-        L.FILE_TIMEOUT_S = saved[6]
-        check("LA6 a file the model cannot read is saved without labels",
-              broken_ok, str((names("F-"), events)))
-        check("LA6 ... a crash or a hang ends the process, the files go on, and it pauses",
-              crash == (["G-20261228-100000-crash.mp4", "G-20261228-100001.mp4"], 2, False)
-              and hang == (["H-20261228-100000-hang.mp4"], 3, False, None), str((crash, hang)))
-        ups.clear(); events.clear()
+        # LA7 a start that is cancelled (a light) leaves nothing behind
+        one["hold"] = two["hold"] = None
+        await L.look_step()
+        for e in L._EVENTS.values():
+            e["quiet"] -= L.LEFT_S + 1
+        await L.look_step()
+        check("LA7 a cancelled start is forgotten, and Home Assistant heard nothing",
+              not L._EVENTS and not events and one["labels"] == [], str((L._EVENTS, events)))
 
-        # LA7 a hot processor, and a file that waited too long
+        # LA8 failures: the recording always goes on, under its plain name
+        async def fails(raw, stem):
+            ms = motion("c1")
+            ms["recording"], ms["hold"] = True, None
+            ms["tsbuf"].show(raw=raw)
+            await L.look_step()
+            state = (finish("c1", stem, 1), L.available(), L._WORKER["proc"] is None)
+            L._WORKER["retry_at"] = 0.0
+            return state
+        bad = await fails("broken", "C-20261228-100000")
+        crash = await fails("crash", "D-20261228-100000")
+        L.LOOK_TIMEOUT_S = 0.5
+        await L._start()
+        hang = await fails("hang", "E-20261228-100000")
+        L.LOOK_TIMEOUT_S = saved[6]
         L.THERMAL = SCRATCH / "thermal"
         L.THERMAL.write_text("76200\n", encoding="utf-8")
-        L.labels_recording_saved("c1", "I", [rec("I-20261228-100000.mp4", "person")])
-        await drain()
-        L.THERMAL.write_text("61000\n", encoding="utf-8")
-        L.labels_recording_saved("c1", "J", [rec("J-20261228-100000.mp4", "person")])
-        L._LINE[0]["since"] -= L.MAX_WAIT_S + 1
-        await drain()
-        check("LA7 at 75 degrees, or after 15 minutes in line, a recording goes on without labels",
-              names("I-") + names("J-") == ["I-20261228-100000.mp4", "J-20261228-100000.mp4"]
-              and [e[3] for e in events] == [[], []], str(events))
+        hot = await fails(json.dumps({"found": [person]}), "F-20261228-100000")
+        L.THERMAL = SCRATCH / "no-thermal"
+        check("LA8 a picture it cannot read, or a processor at 75 degrees: the recording is saved",
+              bad == (["C-20261228-100000.mp4"], True, False) and hot[:2] == (["F-20261228-100000.mp4"], True),
+              str((bad, hot)))
+        check("LA8 ... a crash or a hang ends the process and pauses it",
+              crash == (["D-20261228-100000.mp4"], False, True) and hang == (["E-20261228-100000.mp4"], False, True),
+              str((crash, hang)))
+        check("LA8 ... every one of them was uploaded and announced", len(ups) == 4
+              and [e[1] for e in events] == ["recording_saved"] * 4, str(events))
         ups.clear(); events.clear()
 
-        # LA8 a restart: the waiting recording is taken up again; a deleted one is dropped
-        b = "K-20261228-100000"
-        L.labels_recording_saved("c1", b, [rec(b + ".mp4", "animal")])
-        L.labels_recording_saved("c1", "gone", [rec("gone-20261228-100000.mp4")])
-        (folder / "gone-20261228-100000.mp4").unlink()
-        L._LINE.clear()
-        L.labels_load()
-        await drain()
-        check("LA8 a restart loses no waiting recording; a deleted file is dropped quietly",
-              ups == [("c1", [b + "-animal.mp4"])] and len(events) == 1 and not L._LINE, str((ups, events)))
-        await L._stop()
+        # LA9 switched off, or nothing recognized: saved as before 5.0.0
+        L.CFG_LABELS = False
+        ms = motion("c1")
+        off = (not L._EVENTS, finish("c1", "G-20261228-100000", 1))
+        L.CFG_LABELS = True
+        ms = motion("c1")
+        ms["recording"], ms["hold"] = True, None
+        ms["tsbuf"].show()
+        await L.look_step()
+        none = finish("c1", "H-20261228-100000", 1)
+        check("LA9 the setting off, or nothing recognized: the recording is kept, its name unchanged",
+              off == (True, ["G-20261228-100000.mp4"]) and none == ["H-20261228-100000.mp4"] and len(ups) == 2,
+              str((off, none)))
 
-        # LA8b the Storage list while a file gets its labels
+        L.CFG_KEEP_UNRECOGNIZED = False
+        try:
+            gone, stay = [], []
+            for stem, show, out in (("I", {"raw": json.dumps({"found": []})}, gone), ("J", {"raw": "broken"}, stay),
+                                    ("K", {"raw": json.dumps({"found": [person]})}, stay), ("L", None, stay)):
+                ms = motion("c1")
+                ms["recording"], ms["hold"] = True, None
+                if show:
+                    ms["tsbuf"].show(**show)
+                    await L.look_step()
+                out += finish("c1", f"{stem}-20261228-100000", 1)
+        finally:
+            L.CFG_KEEP_UNRECOGNIZED = True
+        check("LA9 ... with keep_unrecognized off only that one is deleted, never one the AI could not look at",
+              gone == [] and stay == ["J-20261228-100000.mp4", "K-20261228-100000-person.mp4",
+                                      "L-20261228-100000.mp4"] and len(ups) == 5, str((gone, stay)))
+
+        # LA9b the Storage list while a file gets its name
         storage, real_iter = SCRATCH / "labels-storage", Path.iterdir
         (storage / "porch").mkdir(parents=True)
         (storage / "porch" / "L-20261228-100000-person.mp4").write_bytes(b"x")
@@ -8478,36 +8531,62 @@ async def test_500():
             listing = json.loads((await cd.api_storage_list(None)).body)
         finally:
             Path.iterdir, cd.MEDIA_DIR = real_iter, old_media
-        check("LA8 ... the Storage list leaves out a file renamed while it is made",
+        check("LA9 ... the Storage list leaves out a file renamed while it is made",
               [f["name"] for f in listing["folders"][0]["files"]] == ["L-20261228-100000-person.mp4"], str(listing))
 
         data = HA.recording_event_data([Path("/media/anycam/Porch/x-person.mp4")], ["person"])
-        check("LA9 Home Assistant's recording_saved event carries the labels",
-              data["labels"] == ["person"] and data["media_content_id"].endswith("Porch/x-person.mp4"), str(data))
+        const = (REPO / "ha_integration" / "anycam" / "const.py").read_text(encoding="utf-8")
+        check("LA9 Home Assistant's events carry the labels, and its integration knows object_detected",
+              data["labels"] == ["person"] and data["media_content_id"].endswith("Porch/x-person.mp4")
+              and '"object_detected"' in const, str(data))
     finally:
         await L._stop()
-        L._LINE.clear()
+        L._EVENTS.clear()
         L._WORKER["retry_at"] = 0.0
-        (L.WORKER, L.MODEL, L.CFG_LABELS, L.ha_event, U.enqueue, L.THERMAL, L.FILE_TIMEOUT_S, U.target_for, mot) = saved
+        (L.WORKER, L.MODEL, L.CFG_LABELS, L.ha_event, U.enqueue, L.THERMAL, L.LOOK_TIMEOUT_S, mot) = saved
         M._MOTION.clear()
         M._MOTION.update(mot)
 
-    # LA10 the recognition process itself (NumPy is in the add-on, not on every test machine)
+    # LA10 the newest whole keyframe of a recording stream
+    def pkt(pid, start=False, key=False, fill=0):
+        head = bytes([0x47, (0x40 if start else 0) | pid >> 8, pid & 0xFF, 0x30 if key else 0x10])
+        return (head + (bytes([1, 0x40]) if key else b"")).ljust(188, bytes([fill]))
+    V = M.TS_VIDEO_PID
+    psi = pkt(0, True) + pkt(M.TS_PMT_PID, True)
+    first = pkt(V, True, True, 1) + pkt(V, fill=2)
+    buf = M._TsBuffer()
+    buf.feed(psi + first, 10.0)
+    unfinished = buf.keyframe()
+    buf.feed(pkt(V + 1, True, fill=9) + pkt(V, True, fill=3), 10.2)       # audio, then the next picture
+    whole_one = buf.keyframe()
+    buf.feed(pkt(V, True, True, 4), 11.0)
+    check("LA10 a keyframe is used once the next picture begins, without the sound; until then the one before",
+          unfinished is None and whole_one == (10.0, psi + first) and buf.keyframe() == whole_one)
+
+    # LA11 the recognition process itself (NumPy is in the add-on, not on every test machine)
     try:
         import numpy as np
     except ImportError:
-        print("  SKIP  LA10 NumPy is not installed here")
+        print("  SKIP  LA11 NumPy is not installed here")
         return
     sys.path.insert(0, str(REPO))
     import anycam_label_worker as W
-    check("LA10 a 16:9 and a portrait picture fit the model's square, centred",
-          W.fit(3840, 2160) == (448, 252, 0, 98) and W.fit(1080, 1920) == (252, 448, 98, 0))
+    pic = np.zeros((2160, 3840, 3), np.uint8)
+    pic[1080:, 1920:] = 200
+    square, back = W.cut_out(pic, [0, 0, 1, 1])
+    close, close_back = W.cut_out(pic, [.5, .5, .75, .75])
+    check("LA11 a view fits the model's square, centred on grey; a close-up is cut at full size",
+          square.shape == (448, 448, 3) and back[3:] == (0, 98) and square[0, 0, 0] == W.PAD
+          and square[340, 440, 0] == 200 and close_back[:2] == (1920, 1080) and close[224, 224, 0] == 200)
     boxes = np.array([[0, 98, 224, 350], [4, 98, 224, 350], [0, 98, 224, 350], [10, 98, 20, 110]], np.float32)
     scores = np.zeros((4, 80), np.float32)
     scores[0, 0], scores[1, 0], scores[2, 15], scores[3, 56] = .9, .8, .5, .9     # person twice, cat, chair
-    got = W.decode(boxes, scores, W.fit(3840, 2160))
-    check("LA10 ... overlapping boxes count once, a cat is an animal, a chair is nothing",
+    got = W.finds(boxes, scores, back, (3840, 2160))
+    near = W.finds(boxes, scores, close_back, (3840, 2160))
+    check("LA11 ... overlapping boxes count once, a cat is an animal, a chair is nothing",
           [g[:2] for g in got] == [["person", .9], ["animal", .5]] and got[0][2:] == [0, 0, .5, 1], str(got))
+    check("LA11 ... a close-up's box is placed in the whole picture",
+          near[0][2:] == [.5, .5, .625, .75], str(near))
 
 
 async def test_500_rc2():

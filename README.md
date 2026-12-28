@@ -23,7 +23,7 @@ anycam_storage.py       The Storage tab
 anycam_mjpeg.py         Live MJPEG cards: one camera connection, pictures over a WebSocket
 anycam_zones.py         Detection zones: geometry, checks, judging each zone
 anycam_upload.py        Recording upload by SFTP, FTPS or FTP
-anycam_labels.py        Person, Animal and Vehicle labels on recordings: the line, the names
+anycam_labels.py        The AI in motion detection: person, animal, vehicle, live
 anycam_label_worker.py  The object recognition process (YOLOv9 Small, ONNX Runtime)
 anycam_host.py          Connects the files above to camera_discovery.py
 anycam_modules.py       The list of the files above
