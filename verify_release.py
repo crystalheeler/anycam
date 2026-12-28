@@ -94,7 +94,7 @@ except SyntaxError as e:
 # 3.0.0-rc1.0: the module list must match what the code imports and what the
 # image copies. A file missing from the Dockerfile fails only on the device.
 _local = {p.name for p in ROOT.glob("*.py")}
-_imported = {"camera_discovery.py"}
+_imported = {"camera_discovery.py", "anycam_label_worker.py"}     # 5.0.0: the worker runs as its own process
 for _m in MODULES:
     for _n in ast.walk(ast.parse(_sources[_m])):
         _names = ([a.name for a in _n.names] if isinstance(_n, ast.Import)
@@ -878,6 +878,15 @@ def _check_build_inputs() -> bool:
     if f"go2rtc {ver}" not in (ROOT / "www" / "video-rtc.js").read_text(encoding="utf-8").split("*/")[0] \
             and f"/{ver}/www/video-rtc.js" not in (ROOT / "www" / "video-rtc.js").read_text(encoding="utf-8"):
         fail(f"F1 www/video-rtc.js is not the player of go2rtc {ver}")
+        good = False
+    # 5.0.0 (C45): the recognition model is AnyCam's own release asset
+    model = re.search(r"/crystalheeler/anycam/releases/download/([^/]+)/([^\s\"]+)", _docker)
+    pinned = re.search(r"^ARG YOLO_MODEL_SHA256=(\S+)", _docker, re.MULTILINE).group(1)
+    rel = _json.loads(_get(f"https://api.github.com/repos/crystalheeler/anycam/releases/tags/{model.group(1)}"))
+    if {a["name"]: a.get("digest") for a in rel["assets"]}.get(model.group(2)) == f"sha256:{pinned}":
+        ok(f"{model.group(2)} digest matches the release {model.group(1)}")
+    else:
+        fail(f"F1 {model.group(2)} digest differs from the release {model.group(1)}")
         good = False
     # base image: the multi-arch index has both platforms
     base = re.search(r"^ARG BUILD_FROM=(\S+)", _docker, re.MULTILINE)

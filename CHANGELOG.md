@@ -1,3 +1,33 @@
+## 5.0.0-rc1
+
+Recordings say what they show: person, animal or vehicle.
+
+### Added
+
+- **Labels in the file name.** AnyCam looks at a few pictures of every finished recording and adds what it recognizes to the name, for example `Porch-20261228-101500-person.mp4`, or `-animal,person` for more than one. Each part of a long recording gets its own labels. The labels show wherever the name does, such as the Storage tab and Home Assistant's media browser.
+- **It runs on your own device.** The model (YOLOv9 Small) is part of AnyCam. No picture leaves your network, and there is no account or extra download.
+- **Labels for automations.** Home Assistant's "recording saved" event now has a `labels` list.
+- **A setting to turn it off:** Label Recordings, in the new Object Recognition section of the Configuration tab. It is on by default.
+
+### Fixed
+
+- **The Storage tab could show an error** when a recording was renamed or deleted at the very moment the list was made.
+
+### Changed
+
+- **"Recording saved" and Remote Storage uploads wait for the labels,** so their links and copies have the final name. On a Raspberry Pi 4 that usually takes 10 to 20 seconds, and longer after a busy time. After 15 minutes a recording goes on without labels.
+- **The install is about 150 MB larger.** While it works, recognition also uses about 200 MB of memory. It runs at the lowest priority on two processor cores, stops when there is nothing to do, and skips labels when the processor reaches 75 °C.
+
+### Known issues
+
+- **Labels are a help, not a guarantee.** People and moving vehicles by day are recognized well. Distant headlights at night, small or distant animals and birds are often missed. A recording is never deleted or skipped because of its labels.
+- **Parked vehicles get no label.** One that does not move in any of the pictures is ignored.
+- **AnyCam and AnyCam (Beta) cannot run at the same time.** They use the same ports and the same integration. Each keeps its own cameras and settings.
+- **A camera that sends RTSP MJPEG with a single quantization table** plays no video in go2rtc 1.11.0 (1.9.14 played it). CamProxy boards send two tables and are not affected.
+- **Dashboard cards that showed AnyCam cameras stay** after AnyCam's integration is removed. Delete them yourself.
+- **A plain Picture card** for a removed camera still shows Home Assistant's own warning.
+- **A camera whose main stream gives go2rtc no video** plays on AnyCam's card but not in Home Assistant.
+
 ## 4.7.4
 
 Enhanced View closes at once, also when the connection is gone.

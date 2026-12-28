@@ -68,6 +68,8 @@ export STORAGE_FULL_ACTION=$(bashio::config 'storage.storage_full_action')
 # 4.7.0 (C40): the feed-lost alert
 export FEED_ALERT_AFTER=$(bashio::config 'feed_lost_alert.feed_alert_after')
 export FEED_ALERT_PUSH=$(bashio::config 'feed_lost_alert.feed_alert_push')
+# 5.0.0 (C45): Person, Animal and Vehicle labels on recordings
+export LABEL_RECORDINGS=$(bashio::config 'object_recognition.label_recordings')
 
 bashio::log.info "Camera Discovery starting on port ${INGRESS_PORT}"
 bashio::log.info "Ingress path: ${INGRESS_PATH}"
@@ -80,6 +82,7 @@ bashio::log.info "Config: global_recording_settings=${GLOBAL_RECORDING_SETTINGS}
 bashio::log.info "Config: log_debug=${LOG_DEBUG} log_info=${LOG_INFO} log_warning=${LOG_WARNING} log_error=${LOG_ERROR} unrestricted_storage_browser=${UNRESTRICTED_STORAGE_BROWSER}"
 bashio::log.info "Config: storage_warning_pct=${STORAGE_WARNING_PCT} storage_full_pct=${STORAGE_FULL_PCT} storage_full_action=${STORAGE_FULL_ACTION}"
 bashio::log.info "Config: feed_alert_after=${FEED_ALERT_AFTER} feed_alert_push=${FEED_ALERT_PUSH}"
+bashio::log.info "Config: label_recordings=${LABEL_RECORDINGS}"
 
 # 2.6.3: log the installed ffmpeg version at every start.
 #

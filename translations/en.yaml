@@ -74,3 +74,9 @@ configuration:
       motion_clip_padding_secs:
         name: Global Recording Tail (seconds)
         description: "Extra recording time after the cooldown."
+  object_recognition:
+    name: Object Recognition
+    fields:
+      label_recordings:
+        name: Label Recordings
+        description: "Adds what a recording shows to its file name: person, animal, vehicle. Recognized on this device, never in the cloud."
