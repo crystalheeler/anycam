@@ -118,7 +118,7 @@ block = block.replace(importCall, 'Promise.resolve(globalThis.__VRTC)');
 globalThis.__VRTC = vrtc;
 
 // Host globals the block expects from the rest of the page.
-const calls = {toast: [], poll: [], fetch: []};
+const calls = {toast: [], poll: [], fetch: [], keep: []};
 Object.assign(globalThis, {
   BASE: '/api/hassio_ingress/TOKEN',
   showToast: (m, e) => calls.toast.push([m, !!e]),
@@ -130,6 +130,7 @@ Object.assign(globalThis, {
   _kfStart: () => {}, _kfShow: () => {}, _feedFocusPaint: () => {},
   _zoneBusy: () => false, _focusTimer: 0,        // 4.7.2 (B117): in the focus block
   _focusLeaveStop: () => {},                     // 4.7.4 (B118): in the focus block
+  _focusKeep: id => calls.keep.push(id),         // 5.0.0-rc2: in the focus block
   esc: s => String(s).replace(/</g, '&lt;'),
   fetch: async (url) => { calls.fetch.push(url); return {json: async () => globalThis.__nextInfo}; },
 });
@@ -961,6 +962,14 @@ check('close: loading hidden and picture visibility reset',
   g('_focusLeave()');
   for (let i = 0; i < 40; i++) { advance(8100); await settle(); }
   check('B118 it gives up after 20 tries', leaves === 23 && g('_focusLeaveReq') === null, String(leaves));
+  // 5.0.0-rc2 (DS11): while Enhanced View is open the page says so every 5 s
+  const kept = [];
+  globalThis.fetch = (url, opts) => { kept.push(opts.method + ' ' + url.split('/snap/')[1]); return Promise.resolve({ok: true}); };
+  g("_focusKeep('cam 2')"); advance(15100); await settle();
+  check('DS11 the page keeps its camera in Enhanced View, every 5 s',
+        kept.length === 3 && kept[0] === 'POST focus/cam%202?keep=1', JSON.stringify(kept));
+  g('_focusLeave()'); await settle(); advance(20000); await settle();
+  check('DS11 ... and stops when it closes', kept.length === 4 && kept[3] === 'DELETE focus', JSON.stringify(kept));
   globalThis.fetch = realFetch;
 }
 check('close: manual controls gone from the page code',

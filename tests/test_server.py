@@ -813,7 +813,7 @@ async def test_motion():
         cd.MOTION_FILE = real[3]
 
     src = repo_source()
-    check("H5 recording ffmpeg stderr is drained", 'asyncio.create_task(_drain_stderr(ms["proc"], f"REC:{camera_id}"))' in src)
+    check("H5 recording ffmpeg stderr is drained", 'asyncio.create_task(_drain_stderr(proc, f"REC:{camera_id}"))' in src)
     check("H5 all four idle stops keep the loop while it is the motion detector",
           src.count("and not _motion_uses_snapshots(camera_id)") == 4,
           str(src.count("and not _motion_uses_snapshots(camera_id)")))
@@ -2472,15 +2472,22 @@ async def test_snapshot_loop():
 
     # Y4 a camera that sends nothing: transport flip at 3, codec cleared at 5
     cam = camera(stream_codec="h264")
-    cd.CAMERAS[cid] = cam; cd._SNAP.clear(); nobody()
+    # (5.0.0-rc2: a card shows it until the last start; unwatched, it is not tried again)
+    cd.CAMERAS[cid] = cam; cd._SNAP.clear()
+    cd._snap_last_access[cid] = time.monotonic()
     CAP.lines.clear()
-    launches, _ = await run_snap(cid, cam, [FakeFfmpeg] * 8 + [lambda: FakeFfmpeg([jpeg(b"z")])])
+    launches, _ = await run_snap(cid, cam, [FakeFfmpeg] * 8 + [lambda: (nobody(), FakeFfmpeg([jpeg(b"z")]))[1]])
     tr = [opt(a, "-rtsp_transport") for a in launches]
     check("Y4 three empty runs on TCP, then UDP, once per session",
           tr == ["tcp"] * 3 + ["udp"] * 6 and cam["preferred_transport"] == "udp", str(tr))
     check("Y4 five more empty runs clear the stored codec", cam["stream_codec"] == ""
           and cam["stream_profiles"][0]["stream_codec"] == "")
     check("Y4 restarts counted", cd._SNAP[cid]["restart_count"] == 8)
+    cam = camera(stream_codec="h264")
+    cd.CAMERAS[cid] = cam; cd._SNAP.clear(); nobody()
+    launches, _ = await run_snap(cid, cam, [FakeFfmpeg])
+    check("Y4 5.0.0-rc2 (DS10): nobody watches a camera that sends nothing: one start, no more",
+          len(launches) == 1, str(len(launches)))
 
     # Y5 the focus-leave flag ends the loop without a restart
     cam = camera(stream_codec="h264")
@@ -4024,11 +4031,17 @@ async def test_360():
         class Conn:
             async def __aenter__(self): return self
             async def __aexit__(self, *a): return False
-            def get_server_host_key(self): return Key()
             def start_sftp_client(self): return Sftp()
         fake_ssh = types.ModuleType("asyncssh")
-        fake_ssh.connect = lambda host, **kw: (sftp_log.append(("connect", host, kw.get("port"),
-                                                                kw.get("username"))), Conn())[1]
+        fake_ssh.SSHClient, fake_ssh.SSHKey = object, Key
+        fake_ssh.HostKeyNotVerifiable = type("HostKeyNotVerifiable", (Exception,), {})
+
+        async def fake_connect(host, **kw):
+            if not kw["client_factory"]().validate_host_public_key(host, "", kw["port"], Key()):
+                raise fake_ssh.HostKeyNotVerifiable("host key is not trusted")
+            sftp_log.append(("connect", host, kw.get("port"), kw.get("username")))
+            return Conn()
+        fake_ssh.connect = fake_connect
         real_mod = sys.modules.get("asyncssh")
         sys.modules["asyncssh"] = fake_ssh
         try:
@@ -8497,6 +8510,332 @@ async def test_500():
           [g[:2] for g in got] == [["person", .9], ["animal", .5]] and got[0][2:] == [0, 0, .5, 1], str(got))
 
 
+async def test_500_rc2():
+    """5.0.0-rc2: the deep scan's findings (DS), each by the number it has in that report."""
+    print("\n[DS] 5.0.0-rc2 the deep scan's fixes")
+    H, M, F, U = (sys.modules[m] for m in ("anycam_host", "anycam_motion", "anycam_focus", "anycam_upload"))
+    SC, SN, N, P = (sys.modules[m] for m in ("anycam_scan", "anycam_snap", "anycam_net", "anycam_probe"))
+    box = SCRATCH / "ds"
+    box.mkdir()
+    media = box / "media"
+    media.mkdir()
+    keep = {k: getattr(cd, k) for k in ("DATA_DIR", "CAMS_FILE", "KEY_FILE", "MOTION_FILE", "BLACKLIST_FILE",
+                                       "FEEDBACK_FILE", "REMOVED_FILE", "MEDIA_DIR", "_FERNET")}
+    cams, mot, black = dict(cd.CAMERAS), dict(M._MOTION), set(cd.BLACKLIST)
+    exec_real = asyncio.create_subprocess_exec
+    for k, v in (("DATA_DIR", box), ("CAMS_FILE", box / "cameras.json"), ("KEY_FILE", box / "secret.key"),
+                 ("MOTION_FILE", box / "motion.json"), ("BLACKLIST_FILE", box / "blacklist.json"),
+                 ("FEEDBACK_FILE", box / "feedback.json"), ("REMOVED_FILE", box / "removed.json"),
+                 ("MEDIA_DIR", media)):
+        setattr(cd, k, v)
+
+    def cam(cid, **more):
+        return {"id": cid, "ip": "10.0.0.5", "port": 554, "name": cid, "status": "ready", "credentials": None,
+                "stream_url": "rtsp://127.0.0.1:1/x", **more}
+
+    def request(method, path, body=None, **match):
+        req = make_mocked_request(method, path, match_info=match)
+        async def read_json():
+            return body
+        req.json = read_json
+        return req
+
+    sleeper = [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
+    procs = []
+
+    async def fake_exec(*cmd, **kw):
+        kw["stdin"] = asyncio.subprocess.PIPE           # it ends when its input does, or on kill
+        procs.append(await exec_real(*sleeper, **kw))
+        return procs[-1]
+    try:
+        # DS1 files that survive a power cut
+        cd.CAMERAS.clear()
+        cd.CAMERAS["a"] = cam("a")
+        cd.save_cameras()
+        cd.CAMERAS["b"] = cam("b")
+        cd.save_cameras()
+        whole = cd.CAMS_FILE.read_text(encoding="utf-8")
+        cd.CAMS_FILE.write_text(whole[:len(whole) // 2], encoding="utf-8")
+        cd.CAMERAS.clear()
+        cd.load_cameras()
+        check("DS1 half a cameras.json: the version before it loads, and the damaged file is kept",
+              sorted(cd.CAMERAS) == ["a"] and (box / "cameras.json.damaged").exists()
+              and [c["id"] for c in json.loads(cd.CAMS_FILE.read_text(encoding="utf-8"))] == ["a"], str(sorted(cd.CAMERAS)))
+        real_replace = os.replace
+        def cut(*a):
+            raise OSError("power cut")
+        os.replace = cut
+        try:
+            H.write_store(cd.CAMS_FILE, "[]")
+        except OSError:
+            pass
+        finally:
+            os.replace = real_replace
+        check("DS1 ... a save that is cut off leaves the old file whole",
+              [c["id"] for c in json.loads(cd.CAMS_FILE.read_text(encoding="utf-8"))] == ["a"])
+        cd._FERNET = None
+        token = cd.encrypt_creds("u", "p")
+        cd.KEY_FILE.write_bytes(b"")
+        cd._FERNET = None
+        check("DS1 ... an empty key file is replaced from its copy: the saved logins still open",
+              cd.decrypt_creds(token) == ("u", "p"))
+        for f in box.glob("secret.key*"):
+            f.write_bytes(b"")
+        cd._FERNET = None
+        fresh = cd.encrypt_creds("n", "w")
+        check("DS1 ... with no usable copy a new key is made, so new logins can be saved",
+              cd.decrypt_creds(fresh) == ("n", "w"))
+
+        # DS2 a removed card
+        asyncio.create_subprocess_exec = fake_exec
+        cd.CAMERAS.clear()
+        cd.CAMERAS["a"] = cam("a")
+        await M.set_armed("a", True)
+        ms = M._MOTION["a"]
+        tasks = [ms["det_task"], ms["buf_task"]]
+        for _ in range(100):
+            await asyncio.sleep(.02)
+            if len(procs) >= 2:
+                break
+        await cd.api_delete_camera(request("DELETE", "/api/cameras/a", camera_id="a"))
+        check("DS2 removing an armed card ends its detector and buffer, and their programs",
+              all(t.done() for t in tasks) and len(procs) >= 2 and all(p.returncode is not None for p in procs)
+              and not M._motion_armed("a"), str([p.returncode for p in procs]))
+        cd.CAMERAS["a"] = cam("a")
+        ms["card_removed"] = False
+        check("DS2 ... it is armed again when the card comes back", M._motion_armed("a"))
+        await cd.api_not_camera(request("POST", "/x", {"reason_type": "other"}, camera_id="a"))
+        check("DS2 ... \"not a camera\" disarms it", not ms["enabled"] and "a" not in cd.CAMERAS)
+        cd.BLACKLIST.clear()
+
+        # DS3, DS8 the scan
+        old = {k: getattr(SC, k) for k in ("get_local_subnet", "get_default_gateway", "discover_live_hosts", "onvif_discover",
+                                           "ssdp_discover", "mdns_discover", "focused_nmap_scan", "_known_camera_ips")}
+        try:
+            SC.get_local_subnet, SC.get_default_gateway = lambda: "172.20.0.0/24", lambda: "172.20.0.1"
+            SC.onvif_discover = SC.ssdp_discover = SC.mdns_discover = lambda t: []
+            SC._known_camera_ips = lambda s: set()
+            live = {"172.20.0.5", "172.20.0.6", "172.30.32.1"}
+            SC.discover_live_hosts = lambda s: set(live)
+            asked = []
+            def cancel_now(hosts):
+                asked.extend(hosts)
+                SC.SCAN_CANCELLED = True
+                return []
+            SC.focused_nmap_scan = cancel_now
+            cd.CAMERAS.clear()
+            cd.CAMERAS.update(open=cam("open", ip="172.20.0.5"), mine=cam("mine", ip="172.20.0.7", user_saved=True))
+            await SC.run_scan()
+            check("DS3 Cancel during a scan keeps the cards that were never saved, on disk too",
+                  sorted(cd.CAMERAS) == ["mine", "open"]
+                  and sorted(c["id"] for c in json.loads(cd.CAMS_FILE.read_text(encoding="utf-8"))) == ["mine", "open"])
+            check("DS8 a home network in 172.16 to 172.31 is scanned, Home Assistant's own is not",
+                  asked == ["172.20.0.5", "172.20.0.6"], str(asked))
+            SC.focused_nmap_scan = lambda hosts: [{"ip": "172.20.0.9", "open_ports": []}]
+            real_classify = SC.classify_device
+            def fails(host):
+                raise RuntimeError("test: this scan breaks")
+            SC.classify_device = fails
+            await SC.run_scan()
+            SC.classify_device = real_classify
+            check("DS3 ... a scan that ends in an error keeps them too", "open" in cd.CAMERAS)
+            SC.focused_nmap_scan = lambda hosts: []
+            await SC.run_scan()
+            check("DS3 ... a finished scan still drops a card it did not find again", sorted(cd.CAMERAS) == ["mine"])
+        finally:
+            for k, v in old.items():
+                setattr(SC, k, v)
+        check("DS8 ... only Home Assistant's two networks count as internal",
+              N.is_internal("172.30.33.4") and not N.is_internal("172.30.40.1") and not N.is_internal("nonsense"))
+
+        # DS4, DS5 the Storage tab
+        for d in ("one", "two"):
+            (media / d).mkdir()
+            (media / d / "x.mp4").write_text(d, encoding="utf-8")
+        outside = box / "outside.mp4"
+        outside.write_text("o", encoding="utf-8")
+        async def move(src, dst):
+            return (await cd.api_storage_move(request("POST", "/m", {"src_path": src, "dst_folder": dst}))).status
+        async def rename(src, name):
+            return (await cd.api_storage_rename(request("POST", "/r", {"old_path": src, "new_name": name}))).status
+        taken = await move("one/x.mp4", "two")
+        check("DS4 a move never overwrites a recording of the same name",
+              taken == 409 and (media / "two" / "x.mp4").read_text(encoding="utf-8") == "two" and (media / "one" / "x.mp4").exists())
+        bad = [await move("../outside.mp4", "one"), await move("one/x.mp4", "../.."),
+               await rename("../outside.mp4", "z.mp4"), await rename(".", "z")]
+        check("DS4 ... a path outside the recordings folder is refused, and so is that folder itself",
+              bad == [403] * 4 and outside.exists() and media.exists(), str(bad))
+        check("DS4 ... a normal move and rename still work",
+              (await rename("one/x.mp4", "y.mp4"), await move("one/y.mp4", "two")) == (200, 200)
+              and (media / "two" / "y.mp4").exists())
+        import threading
+        ran_in, real_json = [], cd._storage_json
+        cd._storage_json = lambda status: (ran_in.append(threading.current_thread()), real_json(status))[1]
+        try:
+            listing = json.loads((await cd.api_storage_list(None)).body)
+        finally:
+            cd._storage_json = real_json
+        check("DS5 the Storage list is made beside the main loop",
+              ran_in[0] is not threading.main_thread() and listing["folders"][1]["count"] == 2 and "disk" in listing)
+
+        # DS7 the DVR channel in the address
+        sent, real_probe = [], P.probe_rtsp_socket
+        P.probe_rtsp_socket = lambda h, port, path, *a, **k: sent.append(path) or True
+        P.probe_rtsp("rtsp://u:p@10.0.0.5:554/cam/realmonitor?channel=3&subtype=1")
+        P.probe_rtsp("rtsp://10.0.0.5/live")
+        P.probe_rtsp_socket = real_probe
+        check("DS7 the stream check asks for the DVR's channel",
+              sent == ["/cam/realmonitor?channel=3&subtype=1", "/live"], str(sent))
+
+        # DS9 ffmpeg's messages
+        class Err:
+            def __init__(self, n):
+                self.n = n
+            async def readline(self):
+                self.n -= 1
+                return b"some warning of a stream that runs for days\n" if self.n >= 0 else b""
+        class Proc:
+            stderr = Err(50000)
+        cap = LogCapture()
+        logging.getLogger("anycam").addHandler(cap)
+        import tracemalloc
+        tracemalloc.start()
+        await SN._drain_stderr(Proc(), "DET:x")
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        logging.getLogger("anycam").removeHandler(cap)
+        check("DS9 50,000 messages of one ffmpeg stay out of memory, and the log line counts them",
+              peak < 200_000 and any("ffmpeg stderr" in x and "more)" in x for x in cap.lines), f"{peak} {cap.lines[-1:]}")
+
+        # DS11 Enhanced View's lock
+        cd.CAMERAS.clear()
+        cd.CAMERAS.update(a=cam("a"), b=cam("b"))
+        async def focus(cid, q=""):
+            await cd.handle_focus_set(make_mocked_request("POST", f"/snap/focus/{cid}{q}", match_info={"camera_id": cid}))
+        await focus("a")
+        F._FOCUS_SEEN["t"] -= 15
+        await focus("a", "?keep=1")
+        F._FOCUS_SEEN["t"] -= 15
+        held = F.focused_camera()
+        await focus("b", "?keep=1")
+        other = F.focused_camera()
+        F._FOCUS_SEEN["t"] -= 10
+        check("DS11 Enhanced View lasts while its page says so; a closed browser lets go after 20 s",
+              held == "a" and other == "a" and F.focused_camera() is None and F._FOCUS_ENGINE is None, f"{held} {other}")
+
+        # DS12 disarmed while a recording starts
+        procs.clear()
+        gate = asyncio.Event()
+        async def slow_exec(*cmd, **kw):
+            await gate.wait()
+            return await fake_exec(*cmd, **kw)
+        asyncio.create_subprocess_exec = slow_exec
+        for with_buffer in (True, False):
+            gate.clear()
+            M._MOTION.clear()
+            ms = M._motion_state("a")
+            ms["enabled"] = True
+            if with_buffer:
+                ms["tsbuf"], ms["buffer_live"] = M._TsBuffer(), True
+            starting = asyncio.create_task(M._start_recording("a", cd.CAMERAS["a"], "rtsp://127.0.0.1:1/x"))
+            await asyncio.sleep(.2)
+            await M.set_armed("a", False)
+            gate.set()
+            await starting
+        check("DS12 disarming while a recording starts leaves no ffmpeg behind",
+              len(procs) == 2 and all(p.returncode is not None for p in procs)
+              and not ms["recording"] and not ms.get("writer") and not ms.get("proc"), str([p.returncode for p in procs]))
+        asyncio.create_subprocess_exec = exec_real
+
+        # DS10, DS13 still pictures over HTTP
+        from aiohttp.test_utils import TestServer
+        hits = []
+        async def picture(req):
+            hits.append(req.headers.get("Authorization", ""))
+            return web.Response(body=b"\xff\xd8" + b"0" * 5000, content_type="image/jpeg")
+        async def nothing(req):
+            return web.Response(status=500)
+        app = web.Application()
+        app.router.add_get("/s.jpg", picture)
+        app.router.add_get("/dead.jpg", nothing)
+        server = TestServer(app)
+        await server.start_server()
+        try:
+            c = cam("a", http_snap_url=f"http://127.0.0.1:{server.port}/s.jpg", credentials=cd.encrypt_creds("u", "p"))
+            cd._SNAP.pop("a", None)
+            cd._snap_last_access["a"] = time.monotonic()
+            t = asyncio.create_task(SN.http_snap_loop("a", c))
+            await asyncio.sleep(2.5)
+            t.cancel()
+            await asyncio.gather(t, return_exceptions=True)
+            shown = cd._SNAP["a"]["frame_count"]
+            check("DS13 a camera with a login is asked once for each picture (and once at the start)",
+                  shown >= 2 and len(hits) == shown + 1, f"{shown} pictures, {len(hits)} requests")
+            c = cam("b", http_snap_url=f"http://127.0.0.1:{server.port}/dead.jpg")
+            cd._SNAP.pop("b", None)
+            cd._snap_last_access["b"] = time.monotonic() - 3600
+            await asyncio.wait_for(SN.http_snap_loop("b", c), 5)
+            check("DS10 a camera that never gave a picture is left alone when nobody watches", True)
+        except asyncio.TimeoutError:
+            check("DS10 a camera that never gave a picture is left alone when nobody watches", False)
+        finally:
+            await server.close()
+
+        # DS14 the SFTP server's key before the password
+        try:
+            import asyncssh
+        except ImportError:
+            print("  SKIP  DS14 asyncssh is not installed here")
+        else:
+            told = []
+            class Server(asyncssh.SSHServer):
+                def begin_auth(self, user):
+                    return True
+                def password_auth_supported(self):
+                    return True
+                def validate_password(self, user, password):
+                    told.append(password)
+                    return True
+            ssh = await asyncssh.create_server(Server, "127.0.0.1", 0, sftp_factory=True,
+                                               server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")])
+            port = ssh.sockets[0].getsockname()[1]
+            target = {"host": "127.0.0.1", "port": port}
+            clip = media / "two" / "y.mp4"
+            hosts = U._STATE["host_keys"]
+            try:
+                remote = (box / "up" / "y.mp4").as_posix()
+                await U._sftp_put(target, "u", "pw", clip, remote)
+                first = (told[:], hosts.get(f"127.0.0.1:{port}", ""), (box / "up" / "y.mp4").exists())
+                await U._sftp_put(target, "u", "pw", clip, remote)
+                told.clear()
+                hosts[f"127.0.0.1:{port}"] = "SHA256:another"
+                try:
+                    await U._sftp_put(target, "u", "pw", clip, remote)
+                    why = "uploaded"
+                except RuntimeError as ex:
+                    why = str(ex)
+                check("DS14 the first upload saves the server's key and works",
+                      first[0] == ["pw"] and first[1].startswith("SHA256:") and first[2], str(first))
+                check("DS14 ... a server with another key is refused before it gets the password",
+                      told == [] and "key changed" in why, f"{told} {why}")
+            finally:
+                hosts.pop(f"127.0.0.1:{port}", None)
+                ssh.close()
+    finally:
+        asyncio.create_subprocess_exec = exec_real
+        for p in procs:
+            if p.returncode is None:
+                p.kill()
+        for k, v in keep.items():
+            setattr(cd, k, v)
+        cd._FOCUSED_CAMERA = cd._FOCUS_ENGINE = None
+        for store, was in ((cd.CAMERAS, cams), (M._MOTION, mot)):
+            store.clear()
+            store.update(was)
+        cd.BLACKLIST.clear()
+        cd.BLACKLIST.update(black)
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -8572,6 +8911,7 @@ async def main():
     await test_462()
     await test_470()
     await test_500()
+    await test_500_rc2()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
