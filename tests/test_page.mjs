@@ -1015,7 +1015,7 @@ console.log('\n[R] motion state mirrored from the server');
                'cs-clip', 'cs-path', 'cs-save', 'cs-reset', 'cs-global', 'cs-mode', 'cs-night-note',
                'cs-zone-peaks', 'cs-zones', 'cs-zones-only-row', 'cs-zones-only',  // 3.4.0
                'cs-boost', 'cs-cog', 'cs-level-row', 'cs-level-name', 'cs-zones-edit',
-               ...['m', 'z', 'r', 'f'].flatMap(k => ['cs-h-' + k, 'cs-i-' + k])];
+               ...['m', 'z', 'i', 'r', 'f'].flatMap(k => ['cs-h-' + k, 'cs-i-' + k])];
   ids.forEach(id => { DOM[id] = el(id, {setAttribute() {}}); });
   const marks = [0, 1].map(i => Object.assign(el('mark' + i), {dataset: {cszmark: String(i)}}));
   const realAll = document.querySelectorAll;
@@ -1077,7 +1077,7 @@ console.log('\n[R] motion state mirrored from the server');
   check('C49 ... an open zone does not count: the slider stays, for the whole picture',
         DOM['cs-level-row'].style.display === '' && DOM['cs-level-name'].textContent === 'Sensitivity');
   g('csInfo(null)');
-  check('C49 the explanations start closed', ['m', 'z', 'r', 'f'].every(k => DOM['cs-h-' + k].style.display === 'none'));
+  check('C49 the explanations start closed', ['m', 'z', 'i', 'r', 'f'].every(k => DOM['cs-h-' + k].style.display === 'none'));
   g("csInfo('z')");
   check('C49 ... and open one by one', DOM['cs-h-z'].style.display === '' && DOM['cs-h-m'].style.display === 'none');
   document.querySelectorAll = realAll;
@@ -1824,6 +1824,64 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
         && JSON.stringify(ctx.plMarks([{finds: [[1, 1, 0, 0, 1, 1, 0]]}])) === '[]');
   check('PL3 what stood still gets no box, what moves does', ctx.plSvg([car], 2.4, 100, 100) === ''
         && ctx.plSvg([car], 3.2, 100, 100).includes('>Vehicle 80%') && !page.includes('pl-still'));
+}
+
+// ── 5.0.0 (C52): Ignore ───────────────────────────────────────────────────────
+{
+  const from = page.indexOf('/* ── The player ('), to = page.indexOf('/* ── Storage browser');
+  const doms = {}, sent = [], opened = [];
+  let answer = null, ok = true;
+  const node = id => doms[id] ??= el(id, {querySelector: () => null, setAttribute() {}, focus() {}, load() {},
+    scrollIntoView() {}, getBoundingClientRect: () => ({left: 0, top: 0, width: 1000, height: 500})});
+  const ctx = vm.createContext({AI_KIND_NAME: {}, BASE: '', esc: String, URLSearchParams, setTimeout() {}, clearTimeout() {},
+    cameras: [{id: 'c1', name: 'Porch'}], displayName: c => c.name, openCamSettings: id => opened.push(id),
+    fetch: async (u, o) => { sent.push([o.method, u, o.body && JSON.parse(o.body)]); return {ok, json: async () => answer}; },
+    document: {addEventListener() {}, getElementById: node, createElement: () => ({})}});
+  vm.runInContext(page.slice(from, to), ctx);
+  const run = code => vm.runInContext(code, ctx);
+  const flag = [0, .1, .1, .5], ign = {camera: 'c1', share: .4, items: []};
+  const objs = [{kind: 'person', finds: [[1, .5, ...flag, 1], [2, .5, 0, .12, .1, .5, 1]]},
+                {kind: 'person', finds: [[1, .9, .5, .2, .6, .8, 1]]}, {kind: 'vehicle', finds: [[1, .9, ...flag, 1]]}];
+  const over = ctx.ignOver([0, 0, .2, .2], [.1, 0, .3, .2]);
+  check('IG1 the shared part of two boxes, as the server counts it', Math.abs(over - 1 / 3) < 1e-9 && ctx.ignOver(flag, [.5, .5, 1, 1]) === 0);
+  const left = ctx.ignSift(objs, {...ign, items: [{id: 'a', kind: 'person', box: flag}]});
+  check('IG2 older recordings: only that type in that spot loses its box, and the file\'s own data stays',
+        left[0].finds.every(f => f[6] === 0) && left[1].finds[0][6] === 1 && left[2].finds[0][6] === 1 && objs[0].finds[0][6] === 1);
+  const at = (x, y) => ctx.plBoxAt([objs[0], objs[1]], 1, x, y, 1000, 500);
+  check('IG3 a click finds the box under it, a small one also just beside it, and nothing elsewhere',
+        at(50, 100).box[0] === 0 && at(550, 300).box[0] === .5 && at(300, 300) === null
+        && ctx.plBoxAt([{kind: 'animal', finds: [[1, .9, .5, .5, .51, .52, 1]]}], 1, 490, 262, 1000, 500).kind === 'animal');
+  run('_pl = {objs: null, raw: null, path: "Porch/Porch-20261231-101500-person.mp4", list: [], at: -1, bad: false}');
+  ctx.o = objs; ctx.i = ign;
+  run('_pl.raw = o; _plIgnored(_pl, i)');
+  const v = node('pl-video');
+  let played = 0, paused = 0;
+  Object.assign(v, {currentTime: 1, paused: false, play() { played++; }, pause() { paused++; this.paused = true; }});
+  run('plTap({clientX: 550, clientY: 300})');
+  check('IG4 a click on a box while it plays pauses and asks, with the warning',
+        paused === 1 && doms['pl-ask'].style.display === '' && doms['pl-ctl'].style.display === 'none'
+        && doms['pl-ask-title'].textContent === 'Ignore this person here?' && doms['pl-ask-text'].textContent.includes('on Porch')
+        && doms['pl-ask-care'].textContent.includes('a real person') && !sent.length);
+  run('plIgnoreNo()');
+  check('IG4 ... Cancel sends nothing', !sent.length && doms['pl-ask'].style.display === 'none');
+  run('plTap({clientX: 550, clientY: 300})');
+  ok = false; answer = {error: 'no room'};
+  await ctx.plIgnore();
+  check('IG5 a refusal is shown and nothing is taken as ignored', doms['pl-ask-error'].textContent === 'Not saved: no room'
+        && doms['pl-ask'].style.display === '' && run('_pl.objs[1].finds[0][6]') === 1);
+  ok = true; answer = {...ign, added: 'x1', items: [{id: 'x1', kind: 'person', box: [.5, .2, .6, .8]}]};
+  await ctx.plIgnore();
+  const post = sent.at(-1);
+  check('IG6 Ignore sends the type, the box and the recording; its box goes at once',
+        post[0] === 'POST' && post[2].kind === 'person' && post[2].box[0] === .5 && post[2].path.startsWith('Porch/')
+        && run('_pl.objs[1].finds[0][6]') === 0 && doms['pl-hint'].innerHTML.includes('Person ignored here.'));
+  answer = ign;
+  await ctx.plIgnoreUndo();
+  check('IG7 Undo removes it and the box is back', sent.at(-1)[0] === 'DELETE' && sent.at(-1)[1].includes('id=x1')
+        && run('_pl.objs[1].finds[0][6]') === 1);
+  run('_pl.ign = {camera: null, share: .4, items: []}; plTap({clientX: 550, clientY: 300}); _plState()');
+  check('IG8 a recording of a camera that is gone: a click only plays or pauses',
+        played === 1 && doms['pl-ask'].style.display === 'none' && doms['pl-hint'].innerHTML === '');
 }
 
 // ── 5.0.0-rc11: an alert's link when AnyCam was not open yet ─────────────────

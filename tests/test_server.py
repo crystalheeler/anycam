@@ -1153,6 +1153,16 @@ async def test_preroll():
             self.proc.returncode = 0
             self.proc.done.set()
 
+        def is_closing(self):
+            return self.closed
+
+        @property
+        def transport(self):
+            return self
+
+        def get_write_buffer_size(self):
+            return 0
+
     class Proc:
         def __init__(self):
             self.returncode, self.done = None, asyncio.Event()
@@ -1240,7 +1250,7 @@ async def test_preroll():
         phase["person"] = False
         await asyncio.sleep(1.6)
         check("M4 quiet past cooldown: the writer's input is closed, recording ends",
-              w.stdin.closed and not ms["recording"] and ms.get("writer") is None)
+              w.stdin.closed and not ms["recording"] and ms.get("rec") is None)
         ms["enabled"] = False
         await cd._motion_stop_pipelines("cam9")
         check("M5 disarmed: detector and buffer stopped",
@@ -9324,6 +9334,142 @@ async def test_500():
           sorted(g[:2] for g in got) == [["animal", .5], ["person", .9]] and got[0][2:] == [0, 0, .5, 1], str(got))
 
 
+async def test_500_ignore():
+    """5.0.0 (C52): what the user chose to ignore."""
+    print("\n[IG] 5.0.0 Ignore")
+    from aiohttp.test_utils import TestClient, TestServer
+    I, L, M, S, T = (sys.modules[m] for m in ("anycam_ignore", "anycam_ai", "anycam_motion", "anycam_ai_setup",
+                                              "anycam_tracker"))
+    box = SCRATCH / "ignore"
+    box.mkdir()
+    keep = {k: getattr(cd, k) for k in ("DATA_DIR", "MOTION_FILE", "MEDIA_DIR")}
+    cams, mot, events, begun = dict(cd.CAMERAS), dict(M._MOTION), [], []
+    was = L.ha_event, M._motion_begin, dict(S.SETTINGS), dict(I.IGNORED)
+    for k, v in (("DATA_DIR", box), ("MOTION_FILE", box / "motion.json"), ("MEDIA_DIR", box / "media")):
+        setattr(cd, k, v)
+        if hasattr(M, k):
+            keep[f"M.{k}"] = getattr(M, k)
+            setattr(M, k, v)
+    flag, near, far = [0.0, .03, .03, .575], [0.0, .06, .034, .56], [.5, .3, .6, .8]
+    client = None
+    try:
+        cd.CAMERAS.clear()
+        for cid, name in (("i1", "Porch"), ("i2", "Yard"), ("i3", "Twin"), ("i4", "Twin")):
+            cd.CAMERAS[cid] = {"id": cid, "ip": "10.0.0.5", "port": 554, "name": name, "status": "ready",
+                               "credentials": None, "stream_url": "rtsp://127.0.0.1:1/x"}
+        I.IGNORED.clear()
+        app = cd.make_app()
+        app.on_startup.clear()          # only the page's requests: no scans, no pipelines,
+        app.on_shutdown.clear()         # and the later tests still need the thread pool
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        folder = M._cam_folder_name(cd.CAMERAS["i1"])
+        buf = __import__("io").BytesIO()
+        __import__("PIL.Image").Image.new("RGB", (96, 96), "red").save(buf, "JPEG")
+        pic = "data:image/jpeg;base64," + __import__("base64").b64encode(buf.getvalue()).decode()
+
+        async def call(method, body=None, **query):
+            r = await client.request(method, "/api/ignored", params=query, json=body)
+            return r.status, await r.json()
+        got = await call("GET", path=f"{folder}/Porch-20261231-101500-person.mp4")
+        check("IG10 the camera is found by its recording; nothing is ignored at first",
+              got[0] == 200 and got[1]["camera"] == "i1" and got[1]["items"] == [] and got[1]["share"] == I.SHARE, str(got))
+        twin = M._cam_folder_name(cd.CAMERAS["i3"])
+        if twin == M._cam_folder_name(cd.CAMERAS["i4"]):
+            got = await call("GET", path=f"{twin}/x.mp4")
+            check("IG10 ... two cameras with one folder: it does not guess", got[1]["camera"] is None, str(got))
+        got = await call("POST", {"path": f"{folder}/Porch-20261231-101500-person.mp4", "kind": "person",
+                                  "box": flag, "pic": pic})
+        added = got[1].get("added")
+        one = I.IGNORED.get("i1", [{}])[0]
+        saved = json.loads((box / "motion.json").read_text(encoding="utf-8"))["ignored"]
+        check("IG11 Ignore is kept, with its picture and recording, and written at once",
+              got[0] == 200 and one.get("id") == added and one["pic"] == pic and one["rec"] == "Porch-20261231-101500"
+              and saved["i1"][0]["box"] == flag, str(got)[:300])
+        bad = [await call("POST", b) for b in (
+            {"camera": "i1", "kind": "ghost", "box": flag}, {"camera": "i1", "kind": "person", "box": [0, 0, 0, 1]},
+            {"camera": "i1", "kind": "person", "box": "all"}, {"camera": "nope", "kind": "person", "box": flag}, [1])]
+        check("IG12 nonsense is refused", [b[0] for b in bad] == [400, 400, 400, 404, 400] and len(I.IGNORED["i1"]) == 1, str(bad))
+        check("IG12 ... and a picture that is none is left out",
+              I.clean_ignored({"kind": "person", "box": flag, "pic": "data:image/jpeg;base64,PHNjcmlwdD4="})["pic"] is None)
+
+        find = lambda kind, b: [kind, .9, *b]
+        kept = I.left("i1", [find("person", near), find("person", far), find("vehicle", flag)])
+        check("IG13 only that type, at about that size, in that spot, on that camera",
+              kept == [find("person", far), find("vehicle", flag)] and I.left("i2", [find("person", flag)])
+              and I.left("i1", [find("person", [0.0, .03, .3, .575])]))
+
+        # the AI's three ways in
+        L.ha_event = lambda cid, kind, data: events.append((cid, kind))
+        M._motion_begin = lambda cid, by_ai=False: begun.append(cid) or M._MOTION[cid].update(recording=True)
+        S.SETTINGS.update(objects=["person", "animal", "vehicle"])
+        wave = lambda n, b: [b[0], b[1] + n % 2 * .03, b[2], b[3] - n % 2 * .02]
+
+        def live(cid, b):
+            M._MOTION[cid] = {**M._motion_state(cid), "enabled": True, "recording": False}
+            L._CAMS.pop(cid, None)
+            now, before = time.monotonic(), len(events)
+            for n in range(12):
+                L._cam(cid)["ring"].append((now - 1.2 + n * .1, bytes(L.FRAME_BYTES), n))
+            ready, L.ai_ready = L.ai_ready, lambda: True
+            try:
+                L.ai_motion(cid, M._MOTION[cid], now)
+            finally:
+                L.ai_ready = ready
+            a = L._cam(cid)["awake"]
+            for n in range(8):
+                L.judged(cid, a, now + n * .15, [["person", .9, *wave(n, b)]], L.WHOLE)
+            told = [e for e in events[before:] if e[1] == "object_detected"]
+            L._sleep(cid, "test")
+            return len(told)
+        check("IG14 live: the flag makes no detection on that camera, and does on another",
+              live("i1", flag) == 0 and live("i2", flag) == 1, str(events))
+        walk = [.4, .3, .5, .8]
+        check("IG14 ... a person elsewhere on that camera still counts", live("i1", walk) == 1, str(events))
+        pictures = [I.left("i1", [find("person", wave(n, flag))]) for n in range(6)]
+        plain = [[find("person", wave(n, flag))] for n in range(6)]
+        check("IG15 a recording looked through later: no name from it",
+              L.recognized(pictures, None, ["person"], S.start_scores()) == []
+              and L.recognized(plain, None, ["person"], S.start_scores()) == ["person"])
+        src = Path(L.__file__).read_text(encoding="utf-8")
+        check("IG15 ... every place that feeds the tracker leaves out what is ignored",
+              src.count("anycam_ignore.left(") == 3)
+
+        # a restart, a copy of the settings, and back
+        I.IGNORED.clear()
+        M._motion_load()
+        check("IG16 it is still ignored after a restart", I.IGNORED.get("i1", [{}])[0].get("id") == added
+              and I.IGNORED["i1"][0]["pic"] == pic)
+        entry = M._settings_entry("i1", cd.CAMERAS["i1"])
+        check("IG17 the copy of the settings has it, without the picture",
+              entry["ignored"][0]["box"] == flag and "pic" not in entry["ignored"][0]
+              and "ignored" not in (M._settings_entry("i2", cd.CAMERAS["i2"]) or {}))
+        gone = await call("DELETE", camera="i1", id=added)
+        check("IG18 Remove works at once", gone[1]["items"] == [] and I.left("i1", [find("person", flag)]))
+        back = await call("POST", {"camera": "i1", "back": added})
+        check("IG18 ... and Undo brings the same one back", back[0] == 200 and back[1]["items"][0]["id"] == added
+              and back[1]["items"][0]["pic"] == pic, str(back)[:200])
+        I.IGNORED.clear()
+        await M._restore_apply("i1", entry)
+        kept = [i["id"] for i in I.IGNORED["i1"]]
+        await M._restore_apply("i1", {k: v for k, v in entry.items() if k != "ignored"})
+        check("IG19 restoring a copy brings it back; a copy from before changes nothing",
+              kept == [added] and [i["id"] for i in I.IGNORED["i1"]] == [added])
+        I.IGNORED["i1"] = [I.clean_ignored({"kind": "person", "box": flag}) for _ in range(I.MOST)]
+        full = await call("POST", {"camera": "i1", "kind": "person", "box": far})
+        check("IG20 a full list says so", full[0] == 409 and len(I.IGNORED["i1"]) == I.MOST, str(full)[:200])
+    finally:
+        if client:
+            await client.close()
+        L.ha_event, M._motion_begin = was[:2]
+        S.SETTINGS.clear(); S.SETTINGS.update(was[2])
+        I.IGNORED.clear(); I.IGNORED.update(was[3])
+        for k, v in keep.items():
+            setattr(M if k.startswith("M.") else cd, k.removeprefix("M."), v)
+        cd.CAMERAS.clear(); cd.CAMERAS.update(cams)
+        M._MOTION.clear(); M._MOTION.update(mot)
+
+
 async def test_500_rc2():
     """5.0.0-rc2: the deep scan's findings (DS), each by the number it has in that report."""
     print("\n[DS] 5.0.0-rc2 the deep scan's fixes")
@@ -9593,7 +9739,7 @@ async def test_500_rc2():
             await starting
         check("DS12 disarming while a recording starts leaves no ffmpeg behind",
               len(procs) == 2 and all(p.returncode is not None for p in procs)
-              and not ms["recording"] and not ms.get("writer") and not ms.get("proc"), str([p.returncode for p in procs]))
+              and not ms["recording"] and not ms.get("rec") and not ms.get("proc"), str([p.returncode for p in procs]))
         asyncio.create_subprocess_exec = exec_real
 
         # DS10, DS13 still pictures over HTTP
@@ -9685,6 +9831,301 @@ async def test_500_rc2():
         cd.BLACKLIST.update(black)
 
 
+# ── 5.0.0-rc14: recordings are not lost to a slow or failing recorder ───────
+REC_CHILD = r"""
+import re, sys, time
+mode, out, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+n = int(args[args.index("-segment_start_number") + 1])
+if mode == "silent" and "0:v:0" not in args:
+    sys.stdin.buffer.read(1000)
+    sys.exit("[mpegts @ 0x1] Could not find codec parameters for stream 1 (Audio: aac, 0 channels)")
+if mode == "dies":
+    sys.exit("no space")
+if mode.startswith("wait"):
+    time.sleep(float(mode[4:]))
+data = sys.stdin.buffer.read()
+box = lambda kind, body: (len(body) + 8).to_bytes(4, "big") + kind + body
+open(args[-1].replace("%02d", f"{n:02d}"), "wb").write(box(b"ftyp", b"isom") + box(b"moov", b"") + box(b"mdat", data))
+"""
+
+
+async def test_rec_feed():
+    print("\n[RL] 5.0.0-rc14 a slow or failing recorder does not cost the recording")
+    import tempfile
+    M = sys.modules["anycam_motion"]
+    box = Path(tempfile.mkdtemp(prefix="anycam-rec-"))
+    child = box / "recorder.py"
+    child.write_text(REC_CHILD, encoding="utf-8")
+    names = ("REC_WAIT_MAX", "REC_FINISH_S", "REC_END_S", "REC_STUCK_S", "REC_RETRY_S", "REC_FAILED_S", "MOTION_KEEPER_S",
+             "disk_recording_allowed", "_ensure_cam_dir", "ai_recording_saved")
+    old = {k: getattr(M, k) for k in names}
+    exec_real, modes, procs, saved, folder = asyncio.create_subprocess_exec, [], [], [], [box]
+    cam = {"id": "rl", "name": "Porch", "ip": "10.0.0.9", "stream_codec": "h264"}
+
+    async def fake_exec(*cmd, **kw):
+        mode = modes.pop(0) if len(modes) > 1 else modes[0]
+        p = await exec_real(sys.executable, str(child), mode, "-", *cmd[1:], **kw)
+        procs.append((p, cmd))
+        return p
+
+    async def allowed(path):
+        return True
+
+    async def cam_dir(camera, base=None):
+        return folder[0]
+
+    class Feeder:
+        """A stream: 100 packets every 20 ms, a keyframe every 0.2 s, each packet with its number."""
+        def __init__(self, ms):
+            self.ms, self.n, self.late, self.most = ms, 0, 0.0, 0
+            self.buf = ms["tsbuf"] = M._TsBuffer()
+            ms["buffer_live"] = True
+            self.task = None
+
+        def step(self, now):
+            data = b""
+            for k in range(100):
+                key = self.n % 1000 == 0
+                data += (ts_pkt(0) + ts_pkt(M.TS_PMT_PID) if key else b"") + ts_pkt(M.TS_VIDEO_PID, key=key, tag=self.n)
+                self.n += 1
+            pkts = self.buf.feed(data, now)
+            if self.ms.get("rec") is not None:
+                M._motion_write("rl", self.ms, self.ms["rec"], pkts)
+                self.most = max(self.most, self.ms["rec"].size + self.ms["rec"].after_size)
+
+        async def run(self):
+            while True:
+                t = time.monotonic()
+                self.step(t)
+                await asyncio.sleep(0.02)
+                self.late = max(self.late, time.monotonic() - t - 0.02)
+
+    def tags(path):
+        body = path.read_bytes()[28:]
+        pk = [body[i:i + 188] for i in range(0, len(body), 188)]
+        return [ts_tag(p) for p in pk if ((p[1] & 0x1F) << 8 | p[2]) == M.TS_VIDEO_PID], pk
+
+    def whole(numbers):
+        return bool(numbers) and numbers == list(range(numbers[0], numbers[0] + len(numbers)))
+
+    async def begin(name, *how):
+        folder[0] = box / name
+        folder[0].mkdir()
+        modes[:] = how
+        procs.clear(); saved.clear(); CAP.lines.clear()
+        M._MOTION.clear()
+        ms = M._motion_state("rl")
+        ms["enabled"], ms["last_motion"] = True, time.monotonic()
+        feed = Feeder(ms)
+        now = time.monotonic()
+        for k in range(20):                     # 0.4 s already in the buffer
+            feed.step(now - 0.4 + k * 0.02)
+        feed.task = asyncio.create_task(feed.run())
+        await M._start_recording("rl", cam, "rtsp://10.0.0.9/x")
+        return ms, feed
+
+    async def until(what, seconds=8.0):
+        end = time.monotonic() + seconds
+        while not what() and time.monotonic() < end:
+            await asyncio.sleep(0.02)
+        return what()
+
+    async def stop(ms, feed):
+        ms["last_motion"] = 0.0
+        await M._stop_recording("rl")
+        feed.task.cancel()
+        return sorted(p for p in folder[0].iterdir())
+
+    try:
+        cd.CAMERAS["rl"] = cam
+        M.disk_recording_allowed, M._ensure_cam_dir = allowed, cam_dir
+        M.ai_recording_saved = lambda cid, parts: saved.append([p.name for p in parts])
+        M.REC_RETRY_S = (0, 0)
+        asyncio.create_subprocess_exec = fake_exec
+
+        # RL1 two finishers
+        for count in (1, 2):
+            folder[0] = box / f"two{count}"
+            folder[0].mkdir()
+            M._MOTION.clear(); saved.clear(); CAP.lines.clear()
+            ms = M._motion_state("rl")
+            class Done:
+                returncode = 0
+            for n in range(1, count + 1):
+                (folder[0] / f"Porch-1-part0{n}.mp4").write_bytes(b"\0\0\0\x08moov")
+            ms.update(recording=True, stopping=True, proc=Done(), clip_base="Porch-1",
+                      clip_path=folder[0] / "Porch-1-part01.mp4")
+            M.MOTION_KEEPER_S = 0.02
+            keeper = asyncio.create_task(M._motion_keeper())
+            await asyncio.sleep(0.2)
+            during = list(saved)
+            ms["stopping"] = False
+            await until(lambda: not ms["recording"])
+            await asyncio.sleep(0.1)
+            keeper.cancel()
+            check(f"RL1 a recording that is being stopped is finished once ({count} file(s)), without a false warning",
+                  during == [] and len(saved) == 1 and len(saved[0]) == count
+                  and not any("no file was written" in l for l in CAP.lines), f"{during} {saved}")
+
+        # RL2 slow, but it comes back: everything arrives, nothing else waits for it
+        ms, feed = await begin("slow", "wait1.5")
+        await asyncio.sleep(1.0)
+        waited = ms["rec"].size
+        sent = feed.n                   # not a fixed number: Windows' clock makes the stream slower
+        files = await stop(ms, feed)
+        got = tags(files[0])[0] if files else []
+        check("RL2 a recorder that takes nothing at first gets it all later, in order",
+              len(files) == 1 and "-part" not in files[0].name and whole(got) and got[0] == 0
+              and len(got) >= sent > 4000 and waited > 500_000, f"{files} {len(got)} {sent} {waited}")
+        check("RL2 ... the stream goes on being read meanwhile", feed.late < 0.4, f"{feed.late:.2f} s")
+
+        # RL3 a sound track without sound
+        ms, feed = await begin("silent", "silent")
+        await until(lambda: len(procs) == 2)
+        await asyncio.sleep(0.3)
+        rec = ms["recording"]
+        files = await stop(ms, feed)
+        got, pk = tags(files[0]) if files else ([], [])
+        check("RL3 sound that cannot be read: the recording is made without it, from its beginning",
+              rec and len(procs) == 2 and "0:v:0" not in procs[0][1] and "0:v:0" in procs[1][1]
+              and len(files) == 1 and "-part" not in files[0].name and got[:1] == [0] and whole(got)
+              and any("goes on without sound" in l for l in CAP.lines), f"{len(procs)} {files} {got[:2]}")
+
+        # RL4 no recorder works: said each time, with the name, and the card stops saying REC
+        lost = []
+        for name in ("dies1", "dies2"):
+            ms, feed = await begin(name, "dies")
+            await until(lambda: not ms["recording"])
+            feed.task.cancel()
+            lost += [l for l in CAP.lines if "is lost: no file was written" in l and ms["clip_base"] in l]
+            check(f"RL4 three recorders fail: REC goes off, nothing is left over ({name})",
+                  not ms["recording"] and ms["rec"] is None and ms["proc"] is None and len(procs) == 3
+                  and saved == [[]], f"{len(procs)} {saved}")
+        check("RL4 ... the log names each lost recording, a repeat too", len(lost) == 2, str(lost))
+        flt = cd._RepeatFilter()
+        def rec_line(**extra):
+            r = logging.LogRecord("anycam", logging.WARNING, "f", 1, "the recording Porch-20261230-101010 is lost", None, None)
+            vars(r).update(extra)
+            return r
+        check("RL4 ... which the log's repeat filter lets through",
+              flt.filter(rec_line()) and not flt.filter(rec_line()) and flt.filter(rec_line(every=True)))
+
+        # RL4b one that worked for a while is not one of the three
+        M.REC_FAILED_S = 0.5
+        ms, feed = await begin("worked", "wait60", "dies")
+        await until(lambda: procs and ms["proc"])
+        await asyncio.sleep(0.8)
+        procs[0][0].kill()
+        await until(lambda: not ms["recording"])
+        feed.task.cancel()
+        M.REC_FAILED_S = old["REC_FAILED_S"]
+        check("RL4 a recorder that worked for a while and then ends is not one of the three failures",
+              len(procs) == 4 and not ms["recording"], str(len(procs)))
+
+        # RL5 stuck for good: the limit holds, another recorder goes on
+        M.REC_WAIT_MAX, M.REC_STUCK_S, M.REC_FINISH_S, M.REC_END_S = 1_500_000, 0.8, 2.0, 0.5
+        ms, feed = await begin("stuck", "wait60", "wait0")
+        await until(lambda: len(procs) == 2)
+        await asyncio.sleep(0.6)
+        files = await stop(ms, feed)
+        got, pk = tags(files[0]) if files else ([], [])
+        check("RL5 a stuck recorder is replaced; what waited goes to the next one, gaps end at a keyframe",
+              len(procs) == 2 and len(files) == 1 and "-part" not in files[0].name and len(got) > 4000
+              and got[0] % 1000 == 0
+              and all(b % 1000 == 0 for a, b in zip(got, got[1:]) if b != a + 1) and procs[0][0].returncode is not None, f"{len(procs)} {files} {len(got)} {[(a, b) for a, b in zip(got, got[1:]) if b != a + 1][:5]}")
+        check("RL5 ... its file begins with PAT, PMT and a keyframe",
+              len(pk) > 3 and (pk[0][1] & 0x1F, pk[0][2]) == (0, 0) and bool(pk[2][5] & 0x40))
+        check("RL5 ... no more than the limit ever waits", 1_300_000 < feed.most <= M.REC_WAIT_MAX, str(feed.most))
+        check("RL5 ... and its file number was not the first one's",
+              procs[1][1][procs[1][1].index("-segment_start_number") + 1] == "3")
+
+        # RL6 movement again while the recorder still catches up
+        M.REC_WAIT_MAX, M.REC_STUCK_S, M.REC_FINISH_S, M.REC_END_S = 64 << 20, 30, 20, 5
+        ms, feed = await begin("again", "wait1.5")
+        await asyncio.sleep(0.3)
+        ms["last_motion"] = 0.0
+        ending = asyncio.create_task(M._stop_recording("rl"))
+        await asyncio.sleep(0.3)
+        ms["last_motion"] = time.monotonic()
+        await ending
+        still = ms["recording"] and not ms["stopping"]
+        await asyncio.sleep(0.3)
+        files = await stop(ms, feed)
+        got = tags(files[0])[0] if files else []
+        check("RL6 movement again before the recorder has everything: the same recording goes on, without a gap",
+              still and len(procs) == 1 and len(files) == 1 and whole(got) and len(got) > 5000, f"{still} {files} {len(got)}")
+
+        # RL7 too far behind at the end
+        M.REC_FINISH_S, M.REC_END_S = 3.0, 2.0
+        ms, feed = await begin("late", "wait60", "wait0")
+        await asyncio.sleep(0.3)
+        ms["last_motion"], t = 0.0, time.monotonic()
+        ending = asyncio.create_task(M._stop_recording("rl"))
+        await asyncio.sleep(1.9)
+        ms["last_motion"] = time.monotonic()
+        await ending
+        took = time.monotonic() - t
+        check("RL7 a recorder that never catches up is ended in time, and REC goes off",
+              took < 6 and not ms["recording"] and ms["rec"] is None and procs[0][0].returncode is not None
+              and any("still behind" in l for l in CAP.lines), f"{took:.1f}")
+        await M._start_recording("rl", cam, "rtsp://10.0.0.9/x")
+        began = ms["rec"].began
+        await until(lambda: ms["proc"])
+        await asyncio.sleep(0.3)
+        files = await stop(ms, feed)
+        got = tags(files[0])[0] if files else []
+        check("RL7 ... it moved meanwhile: the next recording begins where the last one ended",
+              began <= t + 0.05 and whole(got), f"{began - t:.2f}")
+
+        # RL8 AnyCam stops
+        M.REC_FINISH_S, M.REC_END_S = 20, 5
+        ms, feed = await begin("off", "wait0")
+        await until(lambda: procs and ms["proc"])
+        await asyncio.sleep(0.4)
+        M.motion_recorders_off()
+        await asyncio.wait_for(procs[0][0].wait(), 8)
+        await asyncio.sleep(0.3)
+        feed.task.cancel()
+        files = list(folder[0].iterdir())
+        check("RL8 AnyCam stops: the recorder writes its file, and no other one starts",
+              len(procs) == 1 and len(files) == 1 and M._mp4_complete(files[0]), f"{len(procs)} {files}")
+
+        # RL10 disarmed while the recorder is slow: the button does not wait for it
+        M.STOP_WAIT_S, save, M._motion_save = 0.3, M._motion_save, lambda: None
+        try:
+            ms, feed = await begin("disarm", "wait1.5")
+            await asyncio.sleep(0.3)
+            t = time.monotonic()
+            await M.set_armed("rl", False)
+            took = time.monotonic() - t
+            await until(lambda: not ms["recording"])
+        finally:
+            M.STOP_WAIT_S, M._motion_save = 15, save
+            feed.task.cancel()
+        files = sorted(folder[0].iterdir())
+        check("RL10 disarming answers although the recorder is slow, and the recording is kept",
+              took < 1.0 and len(files) == 1 and whole(tags(files[0])[0]), f"{took:.1f} s {files}")
+
+        # RL9 a file without its index
+        half = box / "half.mp4"
+        half.write_bytes(b"\0\0\0\x10ftypisom\0\0\0\0" + b"\0\0\0\0mdat" + b"x" * 50)
+        empty = box / "empty.mp4"
+        empty.write_bytes(b"")
+        good = box / "good.mp4"
+        good.write_bytes(b"\0\0\0\x01mdat" + (24).to_bytes(8, "big") + b"x" * 8 + b"\0\0\0\x08moov")
+        check("RL9 a file that cannot play is told from a good one",
+              not M._mp4_complete(half) and not M._mp4_complete(empty) and M._mp4_complete(good))
+    finally:
+        asyncio.create_subprocess_exec = exec_real
+        for k, v in old.items():
+            setattr(M, k, v)
+        for p, _cmd in procs:
+            if p.returncode is None:
+                p.kill()
+        cd.CAMERAS.pop("rl", None)
+        M._MOTION.clear()
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -9761,7 +10202,9 @@ async def main():
     await test_462()
     await test_470()
     await test_500()
+    await test_500_ignore()
     await test_500_rc2()
+    await test_rec_feed()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 
