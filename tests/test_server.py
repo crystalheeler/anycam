@@ -1365,6 +1365,33 @@ async def test_night():
     check("N1 polar day: no sunrise or sunset", ev == {"sunrise": None, "sunset": None}, str(ev))
 
     check("N2 colour measure: grey planes = 0", cd._motion_chroma(bytes([128]) * 1536) == 0)
+    # 5.0.0-rc11: the fast comparison gives what the cell-by-cell one gave
+    def cells_plain(prev, curr):
+        (pa, ma, sa), (ca, mc, sc) = prev, curr
+        gw, gh = cd._grid_of(len(ca))
+        limit, areas, out = cd.MOTION_PIXEL_DELTA / sa, [0] * 16, bytearray(len(ca))
+        for i, (a, c) in enumerate(zip(pa, ca)):
+            if abs((c - mc) / sc - (a - ma) / sa) > limit:
+                out[i] = 1
+                areas[(i // gw * 4 // gh) * 4 + (i % gw * 4 // gw)] += 1
+        least = cd.MOTION_REGION_CHANGED * (gw // 4) * (gh // 4)
+        return out, sum(out) / len(ca), sum(1 for k in areas if k >= least) / 16
+    import random as _random
+    rnd, wrong = _random.Random(11), []
+    for grid in ((64, 48), (128, 96)):
+        for mid, wide, how in ((128, 40, "part"), (20, 3, "part"), (250, 30, "noise"), (90, 1, "flat"),
+                               (0, 0, "noise"), (60, 60, "darker"), (200, 10, "same")):
+            one = bytes(min(255, max(0, int(rnd.gauss(mid, wide)))) for _ in range(grid[0] * grid[1]))
+            two = {"part": lambda: bytes(rnd.randrange(256) if i % grid[0] < 9 else v for i, v in enumerate(one)),
+                   "noise": lambda: bytes(rnd.randrange(256) for _ in one), "flat": lambda: bytes([77]) * len(one),
+                   "darker": lambda: bytes(max(0, v - 50) for v in one), "same": lambda: one}[how]()
+            pair = cd._motion_thumb_gray(one), cd._motion_thumb_gray(two)
+            mean = sum(one) / len(one)
+            spread = max((sum((v - mean) ** 2 for v in one) / len(one)) ** 0.5, 1.0)
+            if (cd._motion_cells(*pair) != cells_plain(*pair) or pair[0][1] != mean
+                    or abs(pair[0][2] - spread) > 1e-9):
+                wrong.append((grid, mid, how))
+    check("LA19 the fast picture comparison gives exactly the cell-by-cell result", not wrong, str(wrong))
     check("N2 colour measure: +-20 off neutral = 20",
           cd._motion_chroma(bytes([148, 108]) * 768) == 20)
     import io as _io

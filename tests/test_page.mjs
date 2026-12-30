@@ -1826,5 +1826,24 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
         && ctx.plSvg([car], 2.5, 100, 100).includes('Vehicle 60%, still') && !ctx.plSvg([car], 4.2, 100, 100).includes('still'));
 }
 
+// ── 5.0.0-rc11: an alert's link when AnyCam was not open yet ─────────────────
+{
+  // the real order: the link is read while the script still runs, the player's part comes later
+  const from = page.indexOf('function _alertLink()'), mid = page.indexOf('/* The follow-boxes:');
+  const p0 = page.indexOf('/* ── The player ('), p1 = page.indexOf('/* ── Storage browser');
+  const later = [], fetched = [], loc = {origin: 'http://ha', pathname: '/app/x/recording/cam_20261230-092000'};
+  const top = {location: loc, history: {state: null, replaceState(a, b, to) { loc.pathname = to; }}, addEventListener() {}};
+  const ctx = vm.createContext({AI_KIND_NAME: {}, BASE: '', esc: String, setTimeout: fn => later.push(fn), clearTimeout() {},
+    fetch: u => { fetched.push(u); return new Promise(() => {}); },
+    document: {addEventListener() {}, getElementById: id => el(id, {querySelector: () => null, setAttribute() {}, focus() {}, pause() {}, load() {}})}});
+  ctx.window = {top, location: {origin: 'http://ha'}, addEventListener() {}};
+  let err = null;
+  try { vm.runInContext(page.slice(from, mid) + '\n' + page.slice(p0, p1), ctx); later.splice(0).forEach(f => f()); }
+  catch (e) { err = e; }
+  await flush();
+  check('PL4 Watch recording with AnyCam not open yet: it looks for the recording', from > 0 && !err && loc.pathname === '/app/x'
+        && fetched.some(u => u.includes('/api/storage/find?rec=cam_20261230-092000')), String(err || JSON.stringify(fetched)));
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

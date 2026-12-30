@@ -1,6 +1,6 @@
 name: "AnyCam"
 description: "Scans the local network for IP cameras (RTSP, ONVIF, MJPEG, HLS, RTMP, WebRTC, WS-RTSP) and displays live feeds in a card grid."
-version: "5.0.0-rc10"
+version: "5.0.0-rc11"
 slug: "camera_discovery"
 # 5.0.0-rc10: Home Assistant downloads the finished image of this version and
 # never builds it (.github/workflows/image.yml makes it).
