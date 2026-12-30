@@ -8710,6 +8710,66 @@ async def test_500():
               [e[1] for e in events] == ["motion_started", "object_detected"] and ms["labels"] == ["person"]
               and not ms.get("ai_pending"), str(events))
 
+        # LA26 the close-up goes to what moves now, and is as large as that is
+        def street(n, wide=.12):
+            """A parked car on the left, and one driving to the right."""
+            from PIL import Image as I, ImageDraw as D
+            w, h = L.FRAME
+            im = I.new("L", L.FRAME, 90)
+            D.Draw(im).rectangle([.05 * w, .4 * h, .2 * w, .6 * h], fill=200)
+            D.Draw(im).rectangle([(.3 + n * .04) * w, .3 * h, (.3 + n * .04 + wide) * w, .4 * h], fill=30)
+            return im.tobytes() + bytes([128]) * (L.FRAME_BYTES - w * h)
+        ring, t0 = L._cam("street")["ring"], time.monotonic()
+        for n in range(12):
+            ring.append((t0 + n * .15, street(n), n))
+        a26 = {"sent": 1, "misses": 0, "box": [.05, .4, .2, .6],
+               "tracker": L.Tracker(L.setup.start_scores())}
+        spots = []
+        for n in (4, 11):
+            mv = L._moving_now("street", ring[n])
+            v = L.view_for(a26, ring[n][0], mv)
+            spots.append((len(mv), v, v[0] <= .3 + n * .04 and .42 + n * .04 <= v[2]))
+        check("LA26 the close-up drives along with the car that moves, not with the parked one",
+              all(k == 1 and inside for k, _v, inside in spots) and spots[1][1][0] > spots[0][1][0], str(spots))
+        big = L._cam("large")["ring"]
+        for n in range(6):
+            big.append((t0 + n * .15, street(n, .4), n))
+        v = L.view_for(a26, t0 + .75, L._moving_now("large", big[5]))
+        check("LA26 ... a larger one gets a larger close-up", v[2] - v[0] > .5, str(v))
+        def plain(cid, *things, ground=(90, 90)):
+            """What moves on a road that is two shades of grey: (left, top, right, bottom, grey, a step)."""
+            from PIL import Image as I, ImageDraw as D
+            (w, h), ring = L.FRAME, L._cam(cid)["ring"]
+            for n in range(6):
+                im = I.new("L", L.FRAME, ground[0])
+                d = D.Draw(im)
+                d.rectangle([w // 2, 0, w, h], fill=ground[1])
+                for x, y, right, low, grey, step in things:
+                    d.rectangle([(x + n * step) * w, y * h, (right + n * step) * w, low * h], fill=grey)
+                ring.append((t0 + n * .15, im.tobytes() + bytes([128]) * (L.FRAME_BYTES - w * h), n))
+            return L._moving_now(cid, ring[5])
+        vans = {(wide, grey, ground, step): plain(f"van{wide}{grey}{ground}{step}", (.2, .3, .2 + wide, .6, grey, step), ground=ground)
+                for wide in (.25, .4, .6) for grey, ground in ((235, (90, 90)), (20, (90, 90)), (120, (70, 170)))
+                for step in (.02, .04)}
+        check("LA26 ... a vehicle with a plain side is one thing, whatever its width, shade and speed",
+              all(len(b) == 1 and b[0][0] <= .2 + 5 * k[3] and b[0][2] >= .2 + 5 * k[3] + k[0] - .02
+                  for k, b in vans.items()), str({k: b for k, b in vans.items() if len(b) != 1}))
+        two = plain("two", (.1, .3, .16, .4, 20, .03), (.7, .3, .76, .4, 20, -.03))
+        check("LA26 ... two cars far apart at the same height stay two", len(two) == 2, str(two))
+        apart = plain("apart", (.1, .1, .4, .2, 235, .03), (.5, .7, .8, .8, 235, .03))
+        check("LA26 ... two such vans, one above the other: each its own box",
+              len(apart) == 2 and all(b[3] - b[1] < .15 for b in apart), str(apart))
+        first = L.view_for({**a26, "sent": 0}, ring[4][0], L._moving_now("street", ring[4]))
+        later = L.view_for(a26, ring[4][0], L._moving_now("street", ring[4]))
+        check("LA26 ... the first look leaves more room", first[2] - first[0] > later[2] - later[0], str((first, later)))
+        still = L._cam("still")["ring"]
+        for n in range(6):
+            still.append((t0 + n * .15, street(3), n))
+        check("LA26 ... nothing moves: it widens around the last place",
+              L._moving_now("still", still[5]) == [] and
+              (lambda n, m: m[2] - m[0] > n[2] - n[0])(L.view_for({**a26, "misses": 1}, t0, []),
+                                                       L.view_for({**a26, "misses": 4}, t0, [])))
+
         # LA6 the files
         folder = box / "porch"
         folder.mkdir()
