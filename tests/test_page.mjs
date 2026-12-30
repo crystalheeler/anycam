@@ -1816,14 +1816,14 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   const from = page.indexOf('/* ── The player ('), to = page.indexOf('/* ── Storage browser');
   const ctx = vm.createContext({AI_KIND_NAME: {}, esc: s => String(s), document: {addEventListener() {}, getElementById: () => null}});
   vm.runInContext(page.slice(from, to), ctx);
-  const car = {kind: 'vehicle', finds: [[2, .6, .1, .1, .2, .2, 0], [4, .8, .3, .1, .4, .2, 1], [9, .7, .5, .1, .6, .2, 1]]};
-  check('PL1 a box moves evenly between two checks', from > 0 && Math.abs(ctx.plAt(car.finds, 3)[1] - .2) < 1e-9);
+  const car = {kind: 'vehicle', finds: [[2, .6, .1, .1, .2, .2, 0], [3, .8, .3, .1, .4, .2, 1], [9, .7, .5, .1, .6, .2, 1]]};
+  check('PL1 a box moves evenly between two checks', from > 0 && Math.abs(ctx.plAt(car.finds, 2.5)[1] - .2) < 1e-9);
   check('PL1 ... shows nothing before the first, long after the last, or in a long gap',
-        [1.9, 5, 9.9].every(t => ctx.plAt(car.finds, t) === null) && ctx.plAt(car.finds, 9.3)[0] === .7);
-  check('PL2 the bar marks when something counted', JSON.stringify(ctx.plMarks([car])) === '[[4,4],[9,9]]'
+        [1.9, 4, 9.9].every(t => ctx.plAt(car.finds, t) === null) && ctx.plAt(car.finds, 9.3)[0] === .7);
+  check('PL2 the bar marks when something counted', JSON.stringify(ctx.plMarks([car])) === '[[3,3],[9,9]]'
         && JSON.stringify(ctx.plMarks([{finds: [[1, 1, 0, 0, 1, 1, 0]]}])) === '[]');
-  check('PL3 what stood still is dashed and says so', ctx.plSvg([car], 2.5, 100, 100).includes('pl-still')
-        && ctx.plSvg([car], 2.5, 100, 100).includes('Vehicle 60%, still') && !ctx.plSvg([car], 4.2, 100, 100).includes('still'));
+  check('PL3 what stood still gets no box, what moves does', ctx.plSvg([car], 2.4, 100, 100) === ''
+        && ctx.plSvg([car], 3.2, 100, 100).includes('>Vehicle 80%') && !page.includes('pl-still'));
 }
 
 // ── 5.0.0-rc11: an alert's link when AnyCam was not open yet ─────────────────

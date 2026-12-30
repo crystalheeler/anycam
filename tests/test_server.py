@@ -7374,6 +7374,126 @@ async def test_443():
         cd.REMOVED_CAMERAS.update(keep_removed)
 
 
+async def test_b120():
+    print("\n[LB] B120 Home Assistant's own address gets a card only for a real camera")
+    S = sys.modules["anycam_scan"]
+    own, other, cid = "10.0.0.24", "10.0.0.22", "10.0.0.24_8765"
+    keep = (dict(cd.CAMERAS), set(cd.BLACKLIST), dict(cd.REMOVED_CAMERAS), cd.SCAN_OPTIONS.get("broad_sweep"))
+    real_addrs, macs = S.anycam_net.interface_addresses, dict(cd.LIVE_HOST_MACS)
+    S.anycam_net.interface_addresses = lambda *a, **k: [("eth0", own), ("wlan0", "10.0.0.25")]
+
+    async def details(url, *a, **k):
+        return {}
+
+    def swap(url=None, login=False, **more):
+        """RTSP answers with a stream, a 401, or neither (an add-on with no camera)."""
+        def find(i, p, username="", password="", host_meta=None, **k):
+            if login and host_meta is not None:
+                host_meta["rtsp_needs_password"] = True
+            return url if p == 8765 else None
+        return _Swap(find_rtsp_path=find, probe_stream_details=details, get_local_ip=lambda: own,
+                     probe_mjpeg_http=lambda *a: None, probe_hls=lambda *a: None,
+                     probe_webrtc=lambda *a: "http://x/whep", probe_ws_rtsp=lambda *a: None,
+                     save_cameras=lambda: None, save_removed=lambda: None, **more)
+
+    async def probe(ip, port, initial, **w):
+        with swap(**w):
+            return await cd._probe_host_port(ip, port, "homeassistant", initial, {}, "camera", "",
+                                             asyncio.get_running_loop(), host_meta={"ip": ip})
+
+    async def scan(ports, ssdp=(), **w):
+        nmap = lambda ips: [{"ip": own, "hostname": "homeassistant", "mac_addr": "", "mac_vendor": "",
+                             "open_ports": [{"port": p, "service": "", "product": ""} for p in ports]}]
+        with swap(get_local_subnet=lambda: "10.0.0.0/26", get_default_gateway=lambda: "10.0.0.1",
+                  discover_live_hosts=lambda s: {own}, onvif_discover=lambda t: [],
+                  ssdp_discover=lambda t: list(ssdp), mdns_discover=lambda t: [],
+                  broad_nmap_scan=lambda i: [], focused_nmap_scan=nmap, **w):
+            await cd.run_scan()
+        return dict(cd.CAMERAS)
+
+    url = f"rtsp://{own}:8765/stream"
+    try:
+        cd.CAMERAS.clear(); cd.BLACKLIST.clear(); cd.REMOVED_CAMERAS.clear()
+        cd.LIVE_HOST_MACS.clear()
+        cd.SCAN_OPTIONS["broad_sweep"] = False
+        check("LB1 own address, RTSP answers without a stream or a 401: no card",
+              await probe(own, 8765, "RTSP") is None)
+        check("LB1 ... the same on its other network address", await probe("10.0.0.25", 8765, "RTSP") is None)
+        cam = await probe(other, 8765, "RTSP")
+        check("LB2 the same answer from another device still gives a password card",
+              cam and cam["status"] == "needs_credentials", str(cam))
+        cam = await probe(own, 8765, "RTSP", url=url)
+        check("LB3 own address, the stream plays: a ready card", cam and cam["status"] == "ready"
+              and cam["stream_url"] == url, str(cam))
+        cam = await probe(own, 8765, "RTSP", login=True)
+        check("LB4 own address, a 401: a password card", cam and cam["status"] == "needs_credentials", str(cam))
+        check("LB5 own address, a web port without video: no card", await probe(own, 8888, "HTTP") is None)
+        cam = await probe(other, 8888, "HTTP")
+        check("LB5 ... another device's web port is judged as before", cam and cam["protocol"] == "WebRTC", str(cam))
+
+        # whole scans, as on test system B: the video server on 8765 and its web port 8888
+        cams = await scan([22, 8765, 8888])
+        check("LB6 scan, Oak-D not connected: no card", cams == {}, str(list(cams)))
+        cams = await scan([22, 8765, 8888], url=url)
+        check("LB7 scan, Oak-D connected: its card is there", cams.get(cid, {}).get("status") == "ready", str(list(cams)))
+        cams = await scan([22, 8765, 8888])
+        check("LB8 scan, Oak-D disconnected again: the unsaved card goes", cams == {}, str(list(cams)))
+        cd.REMOVED_CAMERAS[cid] = camera(id=cid, ip=own, port=8765, name="My Oak", status="needs_credentials")
+        cams = await scan([22, 8765, 8888])
+        check("LB9 scan, a removed card with its port open does not come back", cams == {}, str(list(cams)))
+        cams = await scan([22, 8765, 8888], url=url)
+        check("LB10 ... until its video plays, then with its old name",
+              cams.get(cid, {}).get("name") == "My Oak" and cams[cid]["status"] == "ready", str(cams))
+        cd.CAMERAS.clear(); cd.REMOVED_CAMERAS.clear()
+        cd.CAMERAS[cid] = camera(id=cid, ip=own, port=8765, name="My Oak", user_saved=True)
+        cams = await scan([22, 8765, 8888])
+        check("LB11 a card the user saved stays while the Oak-D is off", cid in cams, str(list(cams)))
+        cd.CAMERAS.clear()
+        cams = await scan([22], ssdp=[{"ip": own, "name": "x camera", "is_camera": True}])
+        check("LB12 an SSDP announcement from the own address makes no card", cams == {}, str(list(cams)))
+
+        # the real RTSP walk against a server that answers as in test system B's log:
+        # a Server line, 404 to DESCRIBE, then the connection closes
+        asked = []
+
+        async def rtsp(reader, writer):
+            try:
+                for _ in range(2):
+                    head = (await reader.readuntil(b"\r\n\r\n")).decode()
+                    asked.append(head.split()[0])
+                    seq = re.search(r"CSeq: *(\d+)", head, re.I)
+                    status = "200 OK" if head.startswith("OPTIONS") else "404 Not Found"
+                    writer.write(f"RTSP/1.0 {status}\r\nCSeq: {seq.group(1) if seq else 1}\r\n"
+                                 f"Server: gortsplib\r\n\r\n".encode())
+                    await writer.drain()
+            except (asyncio.IncompleteReadError, ConnectionError):
+                pass
+            finally:
+                writer.close()
+        srv = await asyncio.start_server(rtsp, "127.0.0.1", 0)
+        try:
+            port = srv.sockets[0].getsockname()[1]
+            got = []
+            for mine in ("127.0.0.1", own):
+                with _Swap(get_local_ip=lambda: mine):
+                    got.append(await cd._probe_host_port("127.0.0.1", port, "homeassistant", "RTSP", {}, "camera",
+                                                         "", asyncio.get_running_loop(),
+                                                         host_meta={"ip": "127.0.0.1"}))
+        finally:
+            srv.close()
+        check("LB13 the real walk, a server with no stream: no card on the own address, a card elsewhere",
+              got[0] is None and got[1] and got[1]["status"] == "needs_credentials" and "DESCRIBE" in asked,
+              f"{got} {asked}")
+    finally:
+        cd.LIVE_HOST_MACS.clear(); cd.LIVE_HOST_MACS.update(macs)
+        S.anycam_net.interface_addresses = real_addrs
+        cd.CAMERAS.clear(); cd.CAMERAS.update(keep[0])
+        cd.BLACKLIST.clear(); cd.BLACKLIST.update(keep[1])
+        cd.REMOVED_CAMERAS.clear(); cd.REMOVED_CAMERAS.update(keep[2])
+        cd.SCAN_OPTIONS["broad_sweep"] = keep[3]
+        cd.SCAN_STATE.update(running=False, progress=0, message="Idle. Click Scan to begin.")
+
+
 async def test_445():
     print("\n[GG] 4.4.5 B108 the port scans skip nmap's own host check")
     from unittest import mock
@@ -8354,17 +8474,51 @@ async def test_500():
           and not D.REC_NAME.search(base + "-party.mp4") and not D.REC_NAME.search("holiday-person.mp4"))
     Z.REC_ZONES.pop(base)
 
-    # LA2 following: what counts
-    def follow(*pics, gap=0.15):
-        k = T.Tracker()
-        for n, finds in enumerate(pics):
-            k.update(n * gap, [list(f) for f in finds])
-        return [x for x in k.tracks if x.counts]
-    still = [("vehicle", .8, .1, .1, .3, .3)]
-    drive = [[("vehicle", .8, .1 + n * .03, .1, .3 + n * .03, .3)] for n in range(8)]
-    check("LA2 a parked vehicle never moved, one that drives did; one faint find is nothing",
-          [k.moved_at for k in follow(*[still] * 8)] == [None] and follow(*drive)[0].moved_at is not None
-          and follow([("person", .45, .4, .4, .5, .6)]) == [])
+    # LA2 following (5.0.0-rc12): what moved, and which find is the same object
+    from PIL import Image, ImageDraw
+
+    def grey(*things):
+        im = Image.new("L", T.SCENE, 90)
+        for x1, y1, x2, y2 in things:
+            ImageDraw.Draw(im).rectangle([x1 * 320, y1 * 160, x2 * 320 - 1, y2 * 160 - 1], fill=200)
+        return im
+
+    def follow(*pics, gap=0.25, start=None):
+        """pics: (finds, what the picture shows). The tracker after them."""
+        k, scene = T.Tracker(start or {"person": .45, "vehicle": .35}), T.Scene()
+        for n, (finds, things) in enumerate(pics):
+            scene.add(n * gap, grey(*things))
+            k.update(n * gap, [list(f) for f in finds], scene)
+        return k.tracks
+    box = lambda x, w=.2, y=.1, h=.2: (x, y, x + w, y + h)
+    car = lambda x, score=.8: ("vehicle", score, *box(x))
+    parked = follow(*[([car(.1)], [box(.1)])] * 8)
+    crept = follow(*[([car(.1 + n * .012)], [box(.1 + n * .012)]) for n in range(8)])
+    check("LA2 a parked vehicle never moved, one that creeps did, however little",
+          [k.moved_at for k in parked] == [None] and len(crept) == 1 and crept[0].moved_at is not None)
+    once = follow(([], []), ([car(.5)], [box(.5)]))
+    check("LA2 ... one sure find of what was not there before is enough, a faint one is nothing",
+          once[0].moved_at is not None and follow(([], []), ([car(.5, .3)], [box(.5)])) == [])
+    # the patio, 2026-12-30: a person seen at 76%, then only faint finds at a pillar beside them
+    person = lambda score, *b: ("person", score, *b)
+    her, post = (.86, .33, .99, .74), (.87, .12, .93, .42)
+    door = follow(([], [post]), *[([person(.76, *her)], [post, her])] * 3,
+                  *[([person(.27, *post)], [post, her])] * 20)
+    check("LA2 ... faint finds never take the box to something else",
+          len(door) == 1 and door[0].box == list(her) and len(door[0].log) == 0 and door[0].seen == .75)
+    back = follow(([], []), *[([person(.76, *her)], [her])] * 3, *[([person(.3, *her)], [her])] * 40,
+                  *[([], [her])] * 40, ([person(.5, *her)], [her]))
+    check("LA2 ... who stands there is remembered, faint or not found for a while, and drawn only when sure",
+          len(back) == 1 and back[0].moved_at == .75 and back[0].seen == back[0].shown == 21.0,
+          str([(k.moved_at, k.seen, k.shown) for k in back]))
+    late = follow(([], []), *[([person(.76, *her)], [her])] * 3, *[([person(.3, *her)], [her])] * 20)[0]
+    check("LA2 ... a faint find draws for 2 seconds after the last sure one", late.shown == 2.75 and late.seen == 5.75)
+    # the back yard: a person walks past chairs that never move
+    chairs, way = (.6, .5, .8, .9), [(.3 + .04 * n, .3, .42 + .04 * n, .9) for n in range(14)]
+    past = follow(*[([("vehicle", .4, *chairs), person(.8, *w)], [chairs, w]) for w in way])
+    check("LA2 ... someone passing in front does not make a still thing move, nor take it along",
+          sorted((k.kind, k.moved_at is not None) for k in past) == [("person", True), ("vehicle", False)], str(
+              [(k.kind, k.moved_at, k.hits) for k in past]))
 
     # LA3 a find counts by its feet or a quarter of it inside the zones that are on
     square = lambda name, x1, y1, x2, y2, level=63: {
@@ -8563,9 +8717,8 @@ async def test_500():
         one = camera("c5")
         L.ai_motion("c5", one, time.monotonic())
         w, now = L._cam("c5")["awake"], time.monotonic()
-        w["places"] = [(.9, .9)]
         for n in range(8):
-            L.judged("c5", w, now + n * .15, [["vehicle", .9, .1, .1, .3, .3]], L.WHOLE)
+            L.judged("c5", w, now + n * .15, [["vehicle", .9, .1, .1, .3, .3]], L.WHOLE, frame())
         parked = files("c5", "D-20261228-100000", 1)
         check("LA7 a kind that was not chosen, and a parked car, are raw detections",
               not_chosen == ["Raw detections/C-20261228-100000-part01.mp4"]
@@ -8600,23 +8753,22 @@ async def test_500():
               and events[-1][2]["labels"] == [] and not L._FILES)
 
         # LA9 a file from a 4K-only camera
-        cells = None
-        car = ["vehicle", .9, .1, .1, .3, .3]
-        man = ["person", .55, .5, .5, .6, .8]
-        cat, sure = ["animal", .5, .1, .1, .2, .2], S.start_scores()
-        check("LA9 File AI: found in 2 frames counts; a parked car and what was not chosen do not",
-              L.recognized([[car], [car], [car, man], [car, man]], cells, ["person", "vehicle"], sure) == ["person"]
-              and L.recognized([[car], [car, man]], cells, ["person"], sure) == []
-              and L.recognized([[], [cat], [cat]], cells, ["animal"], sure) == ["animal"]
-              and L.recognized([[cat], [cat]], cells, ["person"], sure) == [])
-        one = ["person", .65, .1, .1, .2, .2]
-        check("LA9 ... one find of 60% or more is enough, but never below the kind's confidence",
-              L.recognized([[], [one]], cells, ["person"], sure) == ["person"]
-              and L.recognized([[], [one]], cells, ["person"], {**sure, "person": .7}) == []
-              and L.recognized([[], [cat]], cells, ["animal"], sure) == [])
-        check("LA9 ... each kind needs its own confidence",
-              L.recognized([[man], [man]], cells, ["person"], {**sure, "person": .56}) == []
-              and L.recognized([[man], [man]], cells, ["person"], {**sure, "person": .55}) == ["person"])
+        car, man = ["vehicle", .9, .1, .1, .3, .3], ["person", .55, .5, .5, .6, .8]
+        faint, sure = ["person", .3, .5, .5, .6, .8], S.start_scores()
+
+        def filed(wanted, *pics, sure=sure):
+            scene = T.Scene(keep=float("inf"))
+            for n, finds in enumerate(pics):
+                scene.add(float(n), grey(*[f[2:6] for f in finds]))
+            return L.recognized([list(p) for p in pics], None, wanted, sure, scene)
+        check("LA9 File AI: one sure find of what moved counts; a parked car and what was not chosen do not",
+              filed(["person", "vehicle"], [car], [car], [car, man], [car]) == ["person"]
+              and filed(["person", "vehicle"], [car], [car], [car]) == []
+              and filed(["animal"], [car], [car, man]) == [])
+        check("LA9 ... never below the kind's confidence",
+              filed(["person"], [], [faint], [faint]) == []
+              and filed(["person"], [], [man], sure={**sure, "person": .56}) == []
+              and filed(["person"], [], [man], sure={**sure, "person": .55}) == ["person"])
 
         # 5.0.0-rc9: the files of one recording stay together
         long = [folder / f"G-20261228-100000-part0{n}.mp4" for n in (1, 2)]
@@ -8644,7 +8796,6 @@ async def test_500():
             p.unlink()
 
         # LA10 small movement: something that keeps going wakes, a flash does not
-        from PIL import Image, ImageDraw
 
         def pictures(cid, spots):
             L._CAMS.pop(cid, None)
@@ -8687,14 +8838,16 @@ async def test_500():
               and (first["rest"], place["muted"][0]["rest"]) == (20.0, 40.0), str(place["muted"]))
 
         # LA20 5.0.0-rc9: the once-a-second looks
-        def looks(cid, *pics, gap=1.0):
-            """The looks (their number) after which the AI was awake."""
+        def looks(cid, *pics, gap=1.0, shows=None):
+            """The looks (their number) after which the AI was awake. shows: what the pictures show, if not the finds."""
             camera(cid)
             M._MOTION[cid]["detector_live"] = True
             L._CAMS[cid]["round"] = r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False,
                                          "number": 0, "seen": None, "scene": T.Scene()}
             for n, finds in enumerate(pics, 1):
-                L.round_judged(cid, r, 1000.0 + n * gap, [list(f) for f in finds])
+                y = grey(*(shows or [f[2:6] for f in finds])).resize(L.FRAME, Image.Resampling.NEAREST)
+                L.round_judged(cid, r, 1000.0 + n * gap, [list(f) for f in finds], y.tobytes() + bytes(
+                    L.FRAME_BYTES - L.FRAME[0] * L.FRAME[1]))
                 if L.ai_awake(cid):
                     by = L._cam(cid)["awake"]["by"]
                     L._sleep(cid, "test")
@@ -8704,19 +8857,15 @@ async def test_500():
         car_at = lambda x: ("vehicle", .8, x, .1, x + .2, .3)
         real_ready, L.ai_ready = L.ai_ready, lambda: True
         try:
-            check("LA20 a once-a-second look: a quarter of its size away wakes the AI, less does not",
-                  looks("r1", [man_at(.3)], [man_at(.326)]) == (2, "once-a-second look")
-                  and looks("r1", [man_at(.3)], [man_at(.32)], [man_at(.31)]) is None)
-            check("LA20 ... what only appears, sits still or is parked does not",
-                  looks("r1", [], [man_at(.3)], [man_at(.3)], [man_at(.3)]) is None
-                  and looks("r1", *[[car_at(.1)]] * 9) is None)
+            check("LA20 a once-a-second look: any movement wakes the AI, also one that appears",
+                  looks("r1", [man_at(.3)], [man_at(.31)]) == (2, "once-a-second look")
+                  and looks("r1", [], [man_at(.3)]) == (2, "once-a-second look")
+                  and looks("r1", [car_at(.1)], [car_at(.6)]) == (2, "once-a-second look"))
             truck = lambda x, score: ("vehicle", score, x, .1, x + .2, .3)
-            check("LA20 ... a parked car whose weak finds wobble does not wake it: both places need the confidence",
-                  looks("r1", *[[truck(.1, .5)], [truck(.17, .29)], [truck(.1, .34)], [truck(.03, .22)]] * 3) is None
-                  and looks("r1", [truck(.1, .5)], [truck(.17, .36)]) == (2, "once-a-second look"))
-            check("LA20 ... one found here and the next there: the third must go on the same way",
-                  looks("r1", [car_at(.1)], [car_at(.6)], [car_at(.6)]) is None
-                  and looks("r1", [car_at(.0)], [car_at(.3)], [car_at(.6)]) == (3, "once-a-second look"))
+            check("LA20 ... what is parked does not, also when its box wobbles",
+                  looks("r1", *[[car_at(.1)]] * 9) is None
+                  and looks("r1", *[[truck(.1, .5)], [truck(.17, .29)], [truck(.1, .34)], [truck(.05, .5)]] * 3,
+                            shows=[(.1, .1, .3, .3)]) is None)
             check("LA20 ... only kinds that are recorded, as sure as their confidence says",
                   looks("r1", [man_at(.3, .3)], [man_at(.4, .3)]) is None
                   and looks("r1", *[[("sports", .9, .3 + n * .1, .4, .4 + n * .1, .5)] for n in range(4)]) is None)
@@ -8768,7 +8917,9 @@ async def test_500():
             r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False, "number": 0, "seen": None, "scene": T.Scene()}
             n = len(begun)
             for i in range(3):
-                L.round_judged("r4", r, 1000.0 + 4 * i, [list(man_at(.3 + .05 * i))])
+                y = grey(man_at(.3 + .05 * i)[2:]).resize(L.FRAME, Image.Resampling.NEAREST)
+                L.round_judged("r4", r, 1000.0 + 4 * i, [list(man_at(.3 + .05 * i))],
+                               y.tobytes() + bytes(L.FRAME_BYTES - L.FRAME[0] * L.FRAME[1]))
             check("LA20 ... a 4K-only camera: each new snapshot, and a find starts a recording for File AI",
                   len(ring) == 1 and len(whole) == L.FRAME_BYTES and not L.ai_awake("r4")
                   and begun[n:] == [("r4", False, None)], str((len(ring), begun[n:])))
@@ -8847,9 +8998,13 @@ async def test_500():
 
         def watch(cid, kind, boxes, things, by="motion", places=None, light=lambda i: 0):
             """What the AI makes of these finds and pictures: does it count?"""
-            L.ai_motion(cid, camera(cid), time.monotonic(), None if by == "motion" else
+            still, m = picture(things(0)), camera(cid)
+            ring = L._cam(cid)["ring"]
+            for n, (at, _frame, number) in enumerate(ring):
+                ring[n] = (at, still, number)
+            L.ai_motion(cid, m, time.monotonic(), None if by == "motion" else
                         (boxes[0], places or [L._mid(boxes[0])]), by)
-            w, t1, still = L._cam(cid)["awake"], time.monotonic(), picture(things(0))
+            w, t1 = L._cam(cid)["awake"], time.monotonic()
             if places:
                 w["places"] = places
             for i, b in enumerate(boxes):
@@ -8874,9 +9029,9 @@ async def test_500():
                   watch("w6", "person", walk, lambda i: [walk[i]], places=[(.9, .9)])
                   and watch("w7", "person", walk, lambda i: [walk[i]], by="once-a-second look"))
             here = [.5, .4, .56, .7]
-            check("LA24 someone who appears where the movement was and stands counts, after a look not yet",
+            check("LA24 someone who appears and then stands counts, however the AI was started",
                   watch("w8", "person", [None] * 2 + [here] * 6, lambda i: [here] if i > 1 else [], places=[(.53, .5)])
-                  and not watch("w9", "person", [None] * 2 + [here] * 6, lambda i: [here] if i > 1 else [],
+                  and watch("w9", "person", [None] * 2 + [here] * 6, lambda i: [here] if i > 1 else [],
                                 by="once-a-second look", places=[(.53, .5)]))
 
             def rounds(cid, boxes, things):
@@ -9567,6 +9722,7 @@ async def main():
     await test_441()
     await test_443()
     await test_445()
+    await test_b120()
     await test_446()
     await test_447()
     await test_462()
