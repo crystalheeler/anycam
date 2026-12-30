@@ -8497,7 +8497,7 @@ async def test_500():
                 out[-1].write_bytes(b"x")
                 os.utime(out[-1], (time.time() + s,) * 2)
             L.ai_recording_saved(cid, out)
-            return sorted(p.relative_to(folder).as_posix() for p in folder.rglob(f"{stem}*"))
+            return sorted(p.relative_to(folder).as_posix() for p in folder.rglob(f"{stem}*") if p.suffix == ".mp4")
         got = files("c1", "A-20261228-100000", 20, 60)
         both = ["A-20261228-100000-part01-person.mp4", "A-20261228-100000-part02.mp4"]
         check("LA6 the file with the person gets the name, and the event's other file stays with it",
@@ -8665,7 +8665,7 @@ async def test_500():
             camera(cid)
             M._MOTION[cid]["detector_live"] = True
             L._CAMS[cid]["round"] = r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False,
-                                         "number": 0, "seen": None}
+                                         "number": 0, "seen": None, "scene": T.Scene()}
             for n, finds in enumerate(pics, 1):
                 L.round_judged(cid, r, 1000.0 + n * gap, [list(f) for f in finds])
                 if L.ai_awake(cid):
@@ -8683,6 +8683,10 @@ async def test_500():
             check("LA20 ... what only appears, sits still or is parked does not",
                   looks("r1", [], [man_at(.3)], [man_at(.3)], [man_at(.3)]) is None
                   and looks("r1", *[[car_at(.1)]] * 9) is None)
+            truck = lambda x, score: ("vehicle", score, x, .1, x + .2, .3)
+            check("LA20 ... a parked car whose weak finds wobble does not wake it: both places need the confidence",
+                  looks("r1", *[[truck(.1, .5)], [truck(.17, .29)], [truck(.1, .34)], [truck(.03, .22)]] * 3) is None
+                  and looks("r1", [truck(.1, .5)], [truck(.17, .36)]) == (2, "once-a-second look"))
             check("LA20 ... one found here and the next there: the third must go on the same way",
                   looks("r1", [car_at(.1)], [car_at(.6)], [car_at(.6)]) is None
                   and looks("r1", [car_at(.0)], [car_at(.3)], [car_at(.6)]) == (3, "once-a-second look"))
@@ -8734,7 +8738,7 @@ async def test_500():
             L.ai_snapshot("r4", pic.getvalue())
             ring = list(L._CAMS["r4"]["ring"])
             whole = L._whole_frame(ring[0][1])
-            r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False, "number": 0, "seen": None}
+            r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False, "number": 0, "seen": None, "scene": T.Scene()}
             n = len(begun)
             for i in range(3):
                 L.round_judged("r4", r, 1000.0 + 4 * i, [list(man_at(.3 + .05 * i))])
@@ -8804,10 +8808,113 @@ async def test_500():
         S._file().write_text(old, encoding="utf-8")
         S.load()
 
+        # LA24 5.0.0-rc10: an object moves only when the picture changed where it is
+        from PIL import Image, ImageFilter
+
+        def picture(things=(), light=0):
+            y = Image.effect_noise(L.FRAME, 12).point([max(16, min(235, v - 28 + light)) for v in range(256)])
+            y = y.filter(ImageFilter.BoxBlur(4))
+            for x1, y1, x2, y2 in things:
+                y.paste(170 + light, [round(v * n) for v, n in zip((x1, y1, x2, y2), L.FRAME * 2)])
+            return y.tobytes() + bytes([128]) * (L.FRAME_BYTES - L.FRAME[0] * L.FRAME[1])
+
+        def watch(cid, kind, boxes, things, by="motion", places=None, light=lambda i: 0):
+            """What the AI makes of these finds and pictures: does it count?"""
+            L.ai_motion(cid, camera(cid), time.monotonic(), None if by == "motion" else
+                        (boxes[0], places or [L._mid(boxes[0])]), by)
+            w, t1, still = L._cam(cid)["awake"], time.monotonic(), picture(things(0))
+            if places:
+                w["places"] = places
+            for i, b in enumerate(boxes):
+                shown = still if things(i) == things(0) and not light(i) else picture(things(i), light(i))
+                L.judged(cid, w, t1 + i * .25, [[kind, .9, *b]] if b else [], L.WHOLE, shown)
+            return w["seen"]
+        sign = (.1, .1, .16, .3)
+        wobble = [[sign[0] + (.04 if i % 4 > 1 else 0), sign[1], sign[2] + (.04 if i % 4 > 1 else 0), sign[3]]
+                  for i in range(16)]
+        walk = [[.3 + .02 * i, .4, .36 + .02 * i, .7] for i in range(16)]
+        real_ready, L.ai_ready = L.ai_ready, lambda: True
+        try:
+            check("LA24 a box that wobbles around something still is not movement",
+                  not watch("w1", "person", wobble, lambda i: [sign], places=[(.9, .9)])
+                  and not watch("w2", "vehicle", wobble, lambda i: [sign], places=[(.9, .9)]))
+            check("LA24 ... also where the movement was, and after a once-a-second look",
+                  not watch("w3", "person", wobble, lambda i: [sign], places=[(.13, .2)])
+                  and not watch("w4", "person", wobble, lambda i: [sign], by="once-a-second look"))
+            check("LA24 ... nor when the whole picture gets brighter",
+                  not watch("w5", "person", wobble, lambda i: [sign], places=[(.13, .2)], light=lambda i: 3 * i))
+            check("LA24 someone who walks counts, however the AI was started",
+                  watch("w6", "person", walk, lambda i: [walk[i]], places=[(.9, .9)])
+                  and watch("w7", "person", walk, lambda i: [walk[i]], by="once-a-second look"))
+            here = [.5, .4, .56, .7]
+            check("LA24 someone who appears where the movement was and stands counts, after a look not yet",
+                  watch("w8", "person", [None] * 2 + [here] * 6, lambda i: [here] if i > 1 else [], places=[(.53, .5)])
+                  and not watch("w9", "person", [None] * 2 + [here] * 6, lambda i: [here] if i > 1 else [],
+                                by="once-a-second look", places=[(.53, .5)]))
+
+            def rounds(cid, boxes, things):
+                camera(cid)
+                M._MOTION[cid]["detector_live"] = True
+                L._CAMS[cid]["round"] = r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False,
+                                             "number": 0, "seen": None, "scene": T.Scene()}
+                still = picture(things(0))
+                for i, b in enumerate(boxes):
+                    if L._CAMS[cid]["round"] is r:
+                        L.round_judged(cid, r, 1000.0 + i, [["vehicle", .9, *b]],
+                                       still if things(i) == things(0) else picture(things(i)))
+                return L.ai_awake(cid)
+            check("LA24 a once-a-second look starts the AI for what really went elsewhere, not for a wobble",
+                  not rounds("w10", wobble, lambda i: [sign]) and rounds("w11", walk[::3], lambda i: [walk[3 * i]]))
+
+            scene, man, same = T.Scene(keep=float("inf")), [], []
+            for i in range(8):
+                scene.add(float(i), Image.frombytes("L", L.FRAME, picture([walk[i], sign])[:L.FRAME[0] * L.FRAME[1]]))
+                man.append([["person", .7, *walk[i]]])
+                same.append([["person", .7, *sign]])
+            seen = []
+            check("LA24 File AI: the same rule",
+                  L.recognized(man, None, ["person"], S.start_scores(), scene, seen) == ["person"]
+                  and L.recognized(same, None, ["person"], S.start_scores(), scene) == []
+                  and len(seen) == 1 and all(f[3] for f in seen[0][1]), str(seen))
+
+            # LA25 the box file beside each recording
+            BX = sys.modules["anycam_boxes"]
+            watch("w12", "person", [*walk], lambda i: [walk[i], sign], places=[(.9, .9)])
+            M._MOTION["w12"]["rec_from"] = time.time() - 3
+            real_len, BX.video_seconds = BX.video_seconds, lambda p: 6.0
+            files("w12", "W-20261230-100000", 1)
+            BX.video_seconds = real_len
+            made = folder / "W-20261230-100000-part01-person.boxes.json"
+            seen = json.loads(made.read_text())["objects"] if made.exists() else []
+            check("LA25 the box file has the video's name, and the finds at their time in it",
+                  len(seen) == 1 and seen[0]["kind"] == "person" and 0.8 < seen[0]["finds"][0][0] < 3
+                  and len(seen[0]["finds"]) >= 10 and seen[0]["finds"][5][6] == 1
+                  and seen[0]["finds"][5][2:6] == [round(v, 4) for v in walk[5]], str(seen))
+            raw_box = folder / "Raw detections" / "B-20261228-100000-part01.boxes.json"
+            check("LA25 ... a raw detection has one too", raw_box.exists() and json.loads(raw_box.read_text())["objects"] == [])
+            moved = made.with_name("X.mp4")
+            BX.follow(made.with_name("W-20261230-100000-part01-person.mp4"), moved)
+            made.with_name("Y.boxes.json").write_text(BX.MARK + '1,"objects":[]}')
+            made.with_name("Z.boxes.json").write_text('{"mine": 1}')
+            made.with_name("K.boxes.json").write_text(BX.MARK + '1,"objects":[]}')
+            made.with_name("K.mp4").write_bytes(b"x")
+            for n in "XYZK":
+                os.utime(made.with_name(n + ".boxes.json"), (time.time() - 600,) * 2)
+            check("LA25 a box file without its video goes, one with it and somebody else's file stay",
+                  not made.exists() and BX.sweep([folder]) == 2 and made.with_name("Z.boxes.json").exists()
+                  and made.with_name("K.boxes.json").exists() and not made.with_name("X.boxes.json").exists())
+            BX.remove(made.with_name("K.mp4"))
+            check("LA25 ... and it goes with a deleted video", not made.with_name("K.boxes.json").exists())
+            for n in ("K.mp4", "Z.boxes.json"):
+                made.with_name(n).unlink()
+        finally:
+            L.ai_ready = real_ready
+
         # LA23 5.0.0-rc9: alerts by object type
         AL, F = sys.modules["anycam_ai_alerts"], sys.modules["anycam_feed"]
         notes, pushes = [], []
-        kept_al = (AL.self_slug, M._ha_api, M._ha_notify, F.phones)
+        kept_al, kept_dir = (AL.self_slug, M._ha_api, M._ha_notify, F.phones), AL.MEDIA_DIR
+        AL.MEDIA_DIR = box
 
         async def slug():
             return "abc_camera_discovery"
@@ -8826,7 +8933,8 @@ async def test_500():
         try:
             S.save({"alerts": ["person", "animal", "sports"]})
             m = camera("v1")
-            M._MOTION["v1"]["ai_event"] = None
+            M._MOTION["v1"].update(ai_event=None, clip_base="Porch-20261230-101500",
+                                   clip_path=box / "v1" / "Porch-20261230-101500-part01.mp4")
             L.ai_motion("v1", m, time.monotonic())
             w, t1 = L._cam("v1")["awake"], time.monotonic()
             for i in range(14):
@@ -8851,6 +8959,10 @@ async def test_500():
                   first["data"]["clickAction"] == "/app/abc_camera_discovery/notifications"
                   and first["data"]["actions"][0]["uri"] == "/app/abc_camera_discovery/camera/v1"
                   and "[Open camera](/app/abc_camera_discovery/camera/v1)" in notes[0][1])
+            check("LA26 ... and Watch recording that recording, in the notification and on the phones",
+                  first["data"]["actions"][1] == {"action": "URI", "title": "Watch recording",
+                                                  "uri": "/app/abc_camera_discovery/recording/Porch-20261230-101500"}
+                  and "[Watch recording](/app/abc_camera_discovery/recording/Porch-20261230-101500)" in notes[0][1])
             check("LA23 ... a kind that is not recorded cannot alert; File AI's names the time",
                   S.alert_kinds() == ["animal", "person"]
                   and AL.text("v1", ["person"], "Porch-20261228-180900-part01.mp4")
@@ -8860,10 +8972,13 @@ async def test_500():
             AL.alert("v1", ["person"], recorded="Porch-20261228-000500.mp4")
             while AL._TASKS:
                 await asyncio.sleep(0)
+            check("LA26 ... for a recording File AI looked at, without its part and labels",
+                  "/recording/Porch-20261228-000500)" in notes[-1][1], notes[-1][1])
             check("LA23 ... with the phones off only Home Assistant's notification",
                   not pushes and notes[-1][1].startswith("Found in the recording from 12:05 AM."), str(notes[-1]))
         finally:
             AL.self_slug, M._ha_api, M._ha_notify, F.phones = kept_al
+            AL.MEDIA_DIR = kept_dir
             L.ai_ready = real_ready
             M.CAMERAS.pop("v1", None)
             S.save({"alerts": [], "alert_push": True})
@@ -9152,6 +9267,41 @@ async def test_500_rc2():
         check("DS4 ... a normal move and rename still work",
               (await rename("one/x.mp4", "y.mp4"), await move("one/y.mp4", "two")) == (200, 200)
               and (media / "two" / "y.mp4").exists())
+        # LA27 5.0.0-rc10: the box file goes along, and an alert's link finds the recording
+        BX = sys.modules["anycam_boxes"]
+        name = "Porch-20261230-101500"
+        (media / "one" / f"{name}-part01.mp4").write_text("1", encoding="utf-8")
+        (media / "one" / f"{name}-part02-person.mp4").write_text("2", encoding="utf-8")
+        BX.write(media / "one" / f"{name}-part02-person.mp4", [])
+
+        async def get(handler, **query):
+            class Ask:
+                rel_url = type("U", (), {"query": query})()
+            r = await handler(Ask())
+            return r.status, json.loads(r.body)
+        find = lambda n: get(cd.api_storage_find, rec=n)
+        got = await find(name)
+        M_ = sys.modules["anycam_motion"]
+        M_._MOTION["la27"] = {"recording": True, "clip_base": "Porch-20261230-111500"}
+        try:
+            states = [(await find(n))[1].get("state") for n in ("Porch-20261230-111500", "Porch-20261230-121500")]
+        finally:
+            M_._MOTION.pop("la27")
+        check("LA27 an alert's link: the part with the label, still recording, or gone",
+              got == (200, {"state": "ready", "path": f"one/{name}-part02-person.mp4"})
+              and states == ["recording", "gone"] and (await find("../x"))[0] == 400, str((got, states)))
+        old = f"one/{name}-part02-person.mp4"
+        has = await get(cd.api_storage_boxes, path=old)
+        ok = (await rename(old, "k.mp4"), await move("one/k.mp4", "two"))
+        there = (media / "two" / "k.boxes.json").exists() and not list((media / "one").glob("*.boxes.json"))
+        gone = (await cd.api_storage_delete(request("DELETE", "/d", {"path": "two/k.mp4"}))).status
+        check("LA27 rename, move and delete take the box file along",
+              has == (200, {"anycam_boxes": 1, "objects": []}) and ok == (200, 200) and there and gone == 200
+              and not (media / "two" / "k.boxes.json").exists())
+        check("LA27 ... no box file, and a path outside the recordings",
+              (await get(cd.api_storage_boxes, path="two/y.mp4"))[0] == 404
+              and (await get(cd.api_storage_boxes, path="../outside.mp4"))[0] == 403)
+        (media / "one" / f"{name}-part01.mp4").unlink()
         import threading
         ran_in, real_json = [], cd._storage_json
         cd._storage_json = lambda status: (ran_in.append(threading.current_thread()), real_json(status))[1]

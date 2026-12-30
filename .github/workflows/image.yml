@@ -1,0 +1,59 @@
+name: Image
+
+# 5.0.0-rc10 (CrystalHeeler, 2026-12-30): a user's Raspberry Pi never builds
+# AnyCam. Every version tag builds the add-on here, once for each kind of
+# computer on a machine of that kind, and Home Assistant downloads the result
+# (config.yaml, image:). The store must not get a version before its image can
+# be downloaded: docs/tools/wait-image.py checks that.
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/crystalheeler/anycam
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+          - {arch: amd64, runner: ubuntu-24.04}
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must be the version in config.yaml
+        run: grep -qxF "version: \"$GITHUB_REF_NAME\"" config.yaml
+      # The labels are the ones the Supervisor sets when it builds an add-on.
+      - name: Build
+        run: |
+          docker build --pull --build-arg BUILD_ARCH="$ARCH" --build-arg BUILD_VERSION="$GITHUB_REF_NAME" \
+            --label io.hass.version="$GITHUB_REF_NAME" --label io.hass.arch="$ARCH" --label io.hass.type=app \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$GITHUB_REF_NAME-$ARCH" .
+      - name: It must hold this version and start its programs
+        run: |
+          docker run --rm --entrypoint sh "$IMAGE:$GITHUB_REF_NAME-$ARCH" -ec '
+            cd / && python3 -c "import camera_discovery as c; print(c.CURRENT_VERSION)" | tail -1
+            ffmpeg -hide_banner -version | head -1; go2rtc -version; test -x /run.sh' | tee out.txt
+          grep -qxF "$GITHUB_REF_NAME" out.txt
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_REF_NAME-$ARCH"
+
+  join:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: One name for both
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" \
+            "$IMAGE:$GITHUB_REF_NAME-aarch64" "$IMAGE:$GITHUB_REF_NAME-amd64"

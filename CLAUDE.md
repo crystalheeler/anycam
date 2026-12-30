@@ -25,7 +25,10 @@ cameras, since 3.8.1; also run by go2rtc as a source command),
 limit, since 4.3.0), `anycam_ha.py` (the Home Assistant integration's
 add-on side, since 4.4.0; the integration itself is in
 `ha_integration/anycam`, copied into Home Assistant at start),
-`anycam_host.py` (the link between them). A new file must be
+`anycam_ai.py`, `anycam_ai_setup.py`, `anycam_ai_worker.py`,
+`anycam_ai_alerts.py` and `anycam_tracker.py` (the AI in motion detection,
+since 5.0.0), `anycam_boxes.py` (the box file beside each recording, since
+5.0.0-rc10), `anycam_host.py` (the link between them). A new file must be
 added to `anycam_modules.py` and to the Dockerfile's COPY lines; the release
 gate checks both. Package with `python package_release.py`.
 
@@ -130,8 +133,9 @@ Always use the **complete** version number. Every time. No exceptions.
 Forbidden: `rc2`, `rc3.x`, `v2.1`, `2.6.x`, "the latest rc".
 Required: `2.6.0-rc3.1`, `2.5.0-rc1.7`, `2.4.0-rc3.5`.
 
-**Single digit per position.** After `rc2.9` comes `rc3.0`, never `rc2.10`.
-After `2.2.9` comes `2.3.0`, never `2.2.10`.
+**Single digit per position,** except the rc number (changed 2026-12-30,
+CrystalHeeler's order): after `5.0.0-rc9` comes `5.0.0-rc10`. After `2.2.9`
+comes `2.3.0`, never `2.2.10`.
 
 This matters because the project has had collisions — there was both a
 `2.2.8-rc2.5` and a `2.6.0-rc2.5`, and shorthand made them ambiguous.
@@ -247,6 +251,14 @@ zip into `anycam-beta/` and runs `docs/tools/beta-config.py` to set the
 Beta's name, slug and panel. The final release goes through
 `_build\publish.cmd` as before. Both add-ons share ports and the
 integration, so only one may run at a time.
+
+**Nobody's system builds AnyCam** (CrystalHeeler, 2026-12-30: "All users
+should just be able to download our software"). `config.yaml` has an
+`image:` line, `.github/workflows/image.yml` builds that image for both
+kinds of computer when a version's tag is pushed, and both publish scripts
+run `docs/tools/wait-image.py` before they touch the store: it must be
+downloadable without a login. The build is on GitHub, so a failed one
+shows under Actions and the store keeps the version before.
 
 **Why (CrystalHeeler, 2026-12-17):** he installs only through the Home
 Assistant store, so testing an rc meant publishing it to every user.

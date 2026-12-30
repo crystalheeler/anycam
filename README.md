@@ -28,6 +28,7 @@ anycam_ai_alerts.py     Alerts by object type
 anycam_ai_setup.py      The AI's settings and its download (ncnn, NumPy, the models)
 anycam_ai_worker.py     The process a model runs in (NanoDet or YOLOX-Tiny, on ncnn)
 anycam_tracker.py       Follows objects from frame to frame
+anycam_boxes.py         The small file with the AI's boxes beside each recording
 anycam_host.py          Connects the files above to camera_discovery.py
 anycam_modules.py       The list of the files above
 package_release.py      Builds _build/anycam-<version>.zip
