@@ -8475,7 +8475,7 @@ async def test_500():
     Z.REC_ZONES.pop(base)
 
     # LA2 following (5.0.0-rc12): what moved, and which find is the same object
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageChops, ImageDraw
 
     def grey(*things):
         im = Image.new("L", T.SCENE, 90)
@@ -8497,6 +8497,39 @@ async def test_500():
     check("LA2 a parked vehicle never moved, one that creeps did, however little",
           [k.moved_at for k in parked] == [None] and len(crept) == 1 and crept[0].moved_at is not None)
     once = follow(([], []), ([car(.5)], [box(.5)]))
+    # LA25 5.0.0-rc13: the camera adjusts its brightness, dark and light places by different amounts
+    def yard(gain=0, *things):
+        im = Image.linear_gradient("L").resize(T.SCENE)
+        d = ImageDraw.Draw(im)
+        for n in range(8):
+            d.rectangle([80 + n * 12, 40, 85 + n * 12, 90], fill=30 + 25 * n)      # something parked, dark and light
+        for x1, y1, x2, y2 in things:
+            d.rectangle([x1 * 320, y1 * 160, x2 * 320 - 1, y2 * 160 - 1], fill=128)
+        return im.point([min(255, round(v + gain * (255 - v) / 255 * 60)) for v in range(256)])
+    still, new = [.25, .25, .55, .57], [.6, .3, .75, .6]
+
+    def seen(*pics):
+        scene = T.Scene()
+        for n, im in enumerate(pics):
+            scene.add(float(n), im)
+        return scene
+    check("LA25 something parked does not move when only the camera's brightness changes",
+          not any(seen(yard(), *[yard(g / 4)] * 2).changed(still) for g in (1, 2, 3, 4)))
+    check("LA25 ... nor when it shakes by one cell at the same time",
+          not any(seen(yard(), ImageChops.offset(yard(g / 4), 1, 0)).changed(still) for g in (2, 3, 4)))
+    shirt = lambda by: [((96 + 4 * n + by) / 320, .3, (98 + 4 * n + by) / 320, .8) for n in range(12)]
+    check("LA25 ... while in the same light moving a little is enough, as before: someone who sits there",
+          seen(yard(0, *shirt(0)), yard(0, *shirt(1))).changed([.3, .3, .45, .8]))
+    # a van drives past a parked truck; the AI misses the truck for a while and then the van
+    truck, van = (.2, .3, .5, .6), [(.8 - .025 * n, .35, .92 - .025 * n, .55) for n in range(12)]
+    jump = follow(*[([("vehicle", .6, *truck)], [truck])] * 4, *[([("vehicle", .6, *w)], [truck, w]) for w in van],
+                  *[([("vehicle", .6, *truck)], [truck])] * 8)
+    check("LA25 what moves never jumps onto something still beside it",
+          [k.moved_at is not None for k in jump if T.iou(k.box, truck) > .8] == [False]
+          and sum(k.moved_at is not None for k in jump) == 1, str([(k.box, k.moved_at) for k in jump]))
+    curve = T.tone_curve(bytes([40] * 50 + [200] * 50), bytes([90] * 50 + [205] * 50))
+    check("LA25 dark places may change more than light ones", abs(curve[44] - 90) <= 1 and abs(curve[204] - 205) <= 1
+          and curve == sorted(curve) and T.tone_curve(b"", b"") == list(range(256)), str(curve[::20]))
     check("LA2 ... one sure find of what was not there before is enough, a faint one is nothing",
           once[0].moved_at is not None and follow(([], []), ([car(.5, .3)], [box(.5)])) == [])
     # the patio, 2026-12-30: a person seen at 76%, then only faint finds at a pillar beside them
@@ -8969,7 +9002,7 @@ async def test_500():
             L._sleep("u1", "test")
             return w["seen"]
         check("LA22 a find counts from the confidence its kind has",
-              S.CONFIDENCE == {"animal": 20, "carried": 50, "electronics": 50, "person": 35, "sports": 50, "vehicle": 35}
+              S.CONFIDENCE == {"animal": 20, "carried": 50, "electronics": 50, "person": 35, "sports": 20, "vehicle": 35}
               and person_at(35, .36) and not person_at(35, .34) and person_at(20, .21) and not person_at(70, .65))
         await L.api_ai(ask({"confidence": {"person": 41, "animal": 19, "vehicle": 91, "sports": True, "x": 50}}))
         S.load()

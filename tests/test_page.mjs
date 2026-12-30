@@ -1845,5 +1845,28 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
         && fetched.some(u => u.includes('/api/storage/find?rec=cam_20261230-092000')), String(err || JSON.stringify(fetched)));
 }
 
+// ── 5.0.0-rc13: AnyCam was updated while the page was open ───────────────────
+{
+  const from = page.indexOf('function noticeUpdate('), code = page.slice(from, page.indexOf('\n}', from) + 2);
+  const run = (version, open, kept = {}) => {
+    const bar = {style: {display: 'none'}}, shut = {style: {display: 'none'}}, out = {loads: 0, bar};
+    const ctx = vm.createContext({PAGE_VERSION: '1', location: {reload() { out.loads++; }},
+      sessionStorage: {getItem: k => kept[k] ?? null, setItem(k, v) { kept[k] = v; }},
+      document: {getElementById: id => id === 'update-bar' ? bar : id === open ? {style: {display: 'flex'}} : shut,
+                 querySelector: () => open === 'window' ? {} : null}});
+    vm.runInContext(code, ctx);
+    ctx.noticeUpdate(version);
+    return out;
+  };
+  const same = run('1'), old = run(undefined), after = run('2');
+  check('PU1 the page loads again after an update, and only then', from > 0 && !same.loads && !old.loads && after.loads === 1);
+  check('PU2 ... not while a recording, a live view or a window is open: there is a button',
+        ['pl-overlay', 'focus-overlay', 'window'].every(w => { const r = run('2', w); return !r.loads && r.bar.style.display === ''; }));
+  const kept = {};
+  run('2', '', kept);
+  const again = run('2', '', kept);
+  check('PU3 ... and never in a circle', !again.loads && again.bar.style.display === '' && run('3', '', kept).loads === 1);
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);
