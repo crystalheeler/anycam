@@ -23,8 +23,10 @@ anycam_storage.py       The Storage tab
 anycam_mjpeg.py         Live MJPEG cards: one camera connection, pictures over a WebSocket
 anycam_zones.py         Detection zones: geometry, checks, judging each zone
 anycam_upload.py        Recording upload by SFTP, FTPS or FTP
-anycam_labels.py        The AI in motion detection: person, animal, vehicle, live
-anycam_label_worker.py  The object recognition process (YOLOv9 Small, ONNX Runtime)
+anycam_ai.py            The AI: woken by motion, it follows, decides and names recordings
+anycam_ai_setup.py      The AI's settings and its download (ncnn, NumPy, the models)
+anycam_ai_worker.py     The process a model runs in (NanoDet or YOLOX-Tiny, on ncnn)
+anycam_tracker.py       Follows objects from frame to frame
 anycam_host.py          Connects the files above to camera_discovery.py
 anycam_modules.py       The list of the files above
 package_release.py      Builds _build/anycam-<version>.zip
@@ -40,6 +42,13 @@ docs/                   Plan documents, RTSP database, research
 docs/audits/            Audit report PDFs (from 2.6.4; a few older ones)
 docs/legacy/            Pre-repository working documents
 ```
+
+## The AI
+
+AnyCam ships without an AI. Turning it on downloads, once, [ncnn](https://github.com/Tencent/ncnn)
+(BSD 3-Clause), NumPy and the chosen model: [NanoDet-Plus](https://github.com/RangiLyu/nanodet) or
+[YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) (both Apache 2.0). It runs on the
+Home Assistant machine; no picture leaves it. Licences: `www/ai-LICENSES.txt`.
 
 ## Release process
 

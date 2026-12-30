@@ -18,7 +18,7 @@ TOP = "anycam"      # CLAUDE.md rule 3: fixed, no version
 FILES = ["run.sh", *MODULES, "Dockerfile", "CHANGELOG.md", "config.yaml",
          "verify_release.py", "anycam_modules.py", "translations/en.yaml",
          "www/video-rtc.js", "www/hls.min.js", "www/hls-js-LICENSE.txt",
-         "www/yolov9-LICENSE.txt",       # 5.0.0 (C45): the licence of the recognition model
+         "www/ai-LICENSES.txt",          # 5.0.0 (C48): the licences of what the AI downloads
          # 4.6.3: the add-on store shows these on the app card and info page
          "icon.png", "logo.png",
          # 4.4.0 (D10, D11): the Home Assistant integration

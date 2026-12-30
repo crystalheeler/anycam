@@ -1688,5 +1688,65 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   check('KA3 ... and hides with no answer', g('__kfEl.style.display') === 'none');
 }
 
+// ── LB. 5.0.0 (C48): the AI window asks before a download ───────────────────
+{
+  const box = id => DOM[id] = el(id, {checked: false, options: [], scrollIntoView() {}});
+  const ids = ['ai-btn', 'ai-over-bar', 'ai-modal', 'ai-on', 'ai-model', 'ai-model-note', 'ai-ask', 'ai-ask-text',
+               'ai-status', 'ai-error', 'ai-objects', 'ai-raw', 'ai-boxes', 'ai-cams',
+               ...['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].map(k => 'ai-obj-' + k)];
+  ids.forEach(box);
+  DOM['ai-modal'].classList.add = c => DOM['ai-modal'].classList.toggle(c, true);
+  DOM['ai-modal'].classList.remove = c => DOM['ai-modal'].classList.toggle(c, false);
+  const page = fs.readFileSync(pageJs, 'utf8');
+  const part = page.slice(page.indexOf('const AI_OBJECTS = ['), page.indexOf('/* The follow-boxes: from the newest'));
+  const sent = [];
+  const state = {enabled: false, model: 'nanodet-320', objects: ['animal', 'person', 'vehicle'], save_raw: true,
+    boxes: false, models: [{id: 'nanodet-320', name: 'NanoDet 320', note: 'Fastest.'}, {id: 'yolox-tiny', name: 'YOLOX-Tiny', note: 'Slowest.'}],
+    download: {state: '', done: 0, total: 0}, cameras: [], problem: null, overloaded: false, files_waiting: 0};
+  let here = false;
+  const reply = (status, d) => ({ok: status === 200, status, json: async () => JSON.parse(JSON.stringify(d))});
+  const wasFetch = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    if (!o) return reply(200, state);
+    const body = JSON.parse(o.body); sent.push(body);
+    if (body.enabled && !here && !body.download) return reply(409, {need_download: true, mb: 23});
+    if (body.download) state.download = {state: 'downloading', model: body.model, done: 5, total: 10};
+    else Object.assign(state, body);
+    return reply(200, state);
+  };
+  const g = src => vm.runInThisContext(src);
+  g('(function(){ const BASE = "", esc = String, cameras = [], displayName = c => c.name;\n' + part
+    + '\nglobalThis.__ai = {openAi, closeAi, aiSwitch, aiAnswer, aiObjects, ask: () => _aiAsk}; })()');
+  const A = globalThis.__ai, settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+  A.openAi(); await settle();
+  DOM['ai-on'].checked = true; A.aiSwitch(); await settle();
+  check('LB1 C48 turning the AI on asks first, with the size', DOM['ai-ask'].style.display === 'block'
+        && DOM['ai-ask-text'].textContent.includes('23 MB') && !state.enabled, DOM['ai-ask-text'].textContent);
+  A.aiAnswer(false); await settle();
+  check('LB1 ... Cancel turns the switch off again and downloads nothing',
+        DOM['ai-on'].checked === false && DOM['ai-ask'].style.display === 'none' && !sent.some(b => b.download));
+  DOM['ai-on'].checked = true; A.aiSwitch(); await settle();
+  A.aiAnswer(true); await settle();
+  check('LB1 ... Download starts it and shows how far it is', sent.at(-1).download === true && sent.at(-1).model === 'nanodet-320'
+        && DOM['ai-status'].textContent === 'Downloading… 50%' && DOM['ai-on'].disabled, DOM['ai-status'].textContent);
+  here = true; Object.assign(state, {enabled: true, download: {state: '', done: 0, total: 0}});
+  A.closeAi(); A.openAi(); await settle();
+  DOM['ai-on'].checked = false; A.aiSwitch(); await settle();
+  DOM['ai-on'].checked = true; A.aiSwitch(); await settle();
+  check('LB2 off and on again asks nothing', A.ask() === null && state.enabled && DOM['ai-ask'].style.display === 'none');
+  state.overloaded = true; A.openAi(); await settle();
+  check('LB3 the overload notice shows only while it lasts', DOM['ai-over-bar'].style.display === 'block'
+        && DOM['ai-status'].textContent.includes('overloaded'));
+  state.overloaded = false; A.openAi(); await settle();
+  check('LB3 ... and goes away', DOM['ai-over-bar'].style.display === 'none');
+  const n = sent.length;
+  ['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].forEach(k => { DOM['ai-obj-' + k].checked = false; });
+  A.aiObjects(DOM['ai-obj-person']); await settle();
+  check('LB4 the last object cannot be turned off', DOM['ai-obj-person'].checked && sent.length === n
+        && DOM['ai-error'].textContent.startsWith('Choose at least one'));
+  A.closeAi();
+  globalThis.fetch = wasFetch;
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

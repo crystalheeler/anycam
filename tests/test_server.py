@@ -7658,7 +7658,7 @@ async def test_440():
         msrc = Path(M.__file__).read_text(encoding="utf-8")
         check("DD12 D11 recordings send motion_started and recording_saved; one arming path",
               "'ha_event'," in msrc and 'ha_event(camera_id, "motion_started"' in msrc
-              and "labels_recording_saved(camera_id, parts)" in msrc            # 5.0.0 (C45): it sends the event
+              and "ai_recording_saved(camera_id, parts)" in msrc                # 5.0.0 (C48): it sends the event
               and "enabled = await set_armed(camera_id" in msrc)
 
         # DD13 the add-on's config: Home Assistant's folder, discovery; the package carries the integration
@@ -7885,7 +7885,7 @@ async def test_462():
     check("JJ1 4.7.0 the Dockerfile downloads go2rtc v1.11.0 from go2rtc's own release",
           bool(ver) and ver.group(1) == "v1.11.0"
           and "github.com/AlexxIT/go2rtc/releases/download/${GO2RTC_VERSION}/" in dock
-          and re.findall(r"crystalheeler/anycam/releases/download/(\S+?)/", dock) == ["model-yolov9s-448"], ver.group(1) if ver else "no GO2RTC_VERSION")
+          and re.findall(r"crystalheeler/anycam/releases/download/(\S+?)/", dock) == [], ver.group(1) if ver else "no GO2RTC_VERSION")
     pins = {a: (re.search(rf"^ARG GO2RTC_SHA256_{a.upper()}=(\S+)", dock, re.M) or [None, None])[1]
             for a in ("arm64", "amd64")}
     check("JJ2 4.7.0 the pinned digests are the ones GitHub lists for go2rtc v1.11.0",
@@ -8074,8 +8074,7 @@ async def test_470():
               'feed_alert_after: "list(off|' + "|".join(F.ALERT_CHOICES) + ')"' in cfg)
         order = re.findall(r"^  ([a-z_]+):$", cfg.split("\nschema:\n")[1].split("\nmap:")[0], re.M)
         check("KA20 4.7.1 the Configuration tab's sections, in CrystalHeeler's order",
-              order == ["storage", "feed_lost_alert", "live_video", "log_config", "global_recording",
-                        "object_recognition"], str(order))
+              order == ["storage", "feed_lost_alert", "live_video", "log_config", "global_recording"], str(order))
         runsh = (REPO / "run.sh").read_text(encoding="utf-8")
         check("KA20 ... the earlier version's settings are moved over before the first one is read",
               0 < runsh.index("MOVE_SETTINGS=") < runsh.index("$(bashio::config "))
@@ -8263,37 +8262,23 @@ async def test_470():
         F._FEED.clear(); F._ALERTS.clear(); F._ALERTS_LOADED["done"] = False
 
 
-# ── LA. 5.0.0 (C45): Person, Animal and Vehicle labels on recordings ─────────
-FAKE_LABEL_WORKER = """
-import json, sys, time
+# ── LA. 5.0.0 (C48): motion wakes the AI, and the AI decides ─────────────────
+FAKE_AI_WORKER = """
+import json, sys
 print(json.dumps({"ready": True}), flush=True)
 while line := sys.stdin.buffer.readline():
-    ask = json.loads(line)
-    say = sys.stdin.buffer.read(ask["bytes"]).decode()
-    if say == "crash":
+    job = json.loads(line)
+    frame = sys.stdin.buffer.read(job["w"] * job["h"] * 3 // 2)
+    if frame[0] == 1:
         sys.exit(3)
-    if say == "hang":
-        time.sleep(60)
-    print(say if say.startswith("{") else json.dumps({"error": "no picture"}), flush=True)
+    print(json.dumps({"found": [["person", 0.9, 0.4, 0.4, 0.6, 0.8]] if frame[0] == 9 else []}), flush=True)
 """
 
 
-class _FakeBuf:
-    """A recording stream's buffer whose newest keyframe the test sets."""
-    def __init__(self):
-        self.key = None
-
-    def show(self, *finds, raw=None):
-        t = max(time.monotonic(), (self.key or (0,))[0] + 1e-6)
-        self.key = (t, (raw or json.dumps({"found": [list(f) for f in finds]})).encode())
-
-    def keyframe(self):
-        return self.key
-
-
 async def test_500():
-    print("\n[LA] 5.0.0 C45 the AI in motion detection")
-    L, Z, D = (sys.modules[m] for m in ("anycam_labels", "anycam_zones", "anycam_disk"))
+    print("\n[LA] 5.0.0 C48 motion wakes the AI, and the AI decides")
+    L, S, T, Z, D = (sys.modules[m] for m in ("anycam_ai", "anycam_ai_setup", "anycam_tracker", "anycam_zones",
+                                              "anycam_disk"))
     M, U, HA = (sys.modules[m] for m in ("anycam_motion", "anycam_upload", "anycam_ha"))
 
     # LA1 everything that reads a recording's name
@@ -8301,232 +8286,316 @@ async def test_500():
     Z.REC_ZONES[base] = "Front-Door"
     check("LA1 a named file keeps its zone, and Overwrite still knows it as a recording",
           all(Z.rec_zone_for(base + x) == "Front-Door" for x in
-              (".mp4", "-person.mp4", "-part02.mp4", "-part02-animal,person.mp4"))
-          and all(D.REC_NAME.search(base + x) for x in ("-animal,person.mp4", "-part02-vehicle.mp4", ".mp4"))
+              (".mp4", "-person.mp4", "-part02.mp4", "-part02-animal,person.mp4", "-carried,sports.mp4"))
+          and all(D.REC_NAME.search(base + x) for x in ("-animal,person.mp4", "-part02-vehicle.mp4", ".mp4",
+                                                        "-electronics.mp4"))
           and not D.REC_NAME.search(base + "-party.mp4") and not D.REC_NAME.search("holiday-person.mp4"))
     Z.REC_ZONES.pop(base)
 
-    # LA2 what counts: a parked vehicle does not
-    car, away = [.10, .10, .30, .30], [.6, .6, .8, .8]
+    # LA2 following: what counts
+    def follow(*pics, gap=0.15):
+        k = T.Tracker()
+        for n, finds in enumerate(pics):
+            k.update(n * gap, [list(f) for f in finds])
+        return [x for x in k.tracks if x.counts]
+    still = [("vehicle", .8, .1, .1, .3, .3)]
+    drive = [[("vehicle", .8, .1 + n * .03, .1, .3 + n * .03, .3)] for n in range(8)]
+    check("LA2 a parked vehicle never moved, one that drives did; one faint find is nothing",
+          [k.moved_at for k in follow(*[still] * 8)] == [None] and follow(*drive)[0].moved_at is not None
+          and follow([("person", .45, .4, .4, .5, .6)]) == [])
 
-    def pics(*finds, views=(L.WHOLE,)):
-        return [{"time": n, "views": list(views), "found": [[k, s, *b, L.WHOLE, inside] for k, s, b, inside in f]}
-                for n, f in enumerate(finds)]
-
-    def kinds(p):
-        return sorted({k for one in L.recognized(p) for k in one})
-    parked = [("vehicle", .8, car, True)]
-    faint = [("vehicle", .22, car, True)]
-    check("LA2 a parked vehicle does not count, also when the model is less sure of it in one picture",
-          kinds(pics(*[parked] * 4)) == [] and kinds(pics(parked, faint, parked, parked)) == []
-          and kinds(pics(*[parked] * 6, [], *[parked] * 6)) == [])
-    check("LA2 ... one picture alone cannot tell; one that arrives, leaves or drives past counts",
-          kinds(pics(parked)) == [] and kinds(pics([], *[parked] * 20)) == ["vehicle"]
-          and kinds(pics(*[parked] * 20, [], [])) == ["vehicle"]
-          and kinds(pics(parked, parked + [("vehicle", .7, away, True)], parked)) == ["vehicle"])
-    check("LA2 ... a picture that does not show the place says nothing about it",
-          kinds(pics(parked) + pics([], [], views=([.5, .5, 1, 1],))) == [])
-    check("LA2 ... a person or an animal that sits still counts; a faint find or one outside the area does not",
-          kinds(pics(*[[("person", .9, car, True), ("animal", .5, away, True)]] * 4)) == ["animal", "person"]
-          and kinds(pics([("person", .39, car, True), ("animal", .9, away, False)])) == [])
-
-    # LA3 where the AI looks, and what is inside
+    # LA3 a find counts by its feet or a quarter of it inside the zones that are on
     square = lambda name, x1, y1, x2, y2, level=63: {
         "name": name, "level": level, "closed": True, "points": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]}
-    zones = {"zones": [square("Yard", .1, .4, .5, .9), square("Street", .6, 0, 1, .3, 0)], "zones_only": False}
+    yard = [square("Yard", .1, .4, .5, .9), square("Street", .6, 0, 1, .3, 0)]
+    feet, street, far = [.3, .1, .36, .5], [.7, .1, .8, .2], [.6, .5, .7, .9]
     try:
-        whole = L.watched_cells("z1", False)
-        Z.set_zones("z1", zones)
-        inzone, outside = L.watched_cells("z1", True), L.watched_cells("z1", False)
-        feet, street, far = [.3, .1, .36, .5], [.7, .1, .8, .2], [.6, .5, .7, .9]
-        check("LA3 a find counts by its feet or a quarter of it inside the zones that are on",
+        whole = L.watched_cells("z1")
+        Z.set_zones("z1", {"zones": yard, "zones_only": True})
+        inzone = L.watched_cells("z1")
+        Z.set_zones("z1", {"zones": yard, "zones_only": False})
+        outside = L.watched_cells("z1")
+        check("LA3 zones: by the feet or a quarter of it, in the zones that are on",
               L.counts_here(feet, inzone) and L.counts_here([.45, .5, .6, .95], inzone)
               and not L.counts_here(far, inzone) and not L.counts_here(street, inzone))
-        check("LA3 ... motion outside the zones: everywhere but a zone that is off; no zones: everywhere",
+        check("LA3 ... outside the zones too: everywhere but a zone that is off; no zones: everywhere",
               whole is None and L.counts_here(street, None) and L.counts_here(far, outside)
-              and L.counts_here(feet, outside) and not L.counts_here(street, outside))
-        flags = bytearray(128 * 96)
-        for y in range(60, 64):
-            for x in range(30, 34):
-                flags[y * 128 + x] = 1
-        flags[5 * 128 + 100] = 1                       # one cell of noise
-        flags[5 * 128 + 90] = flags[5 * 128 + 91] = 1  # movement in the street
-        ms = {"recording": True, "rec_zone_list": ["Yard"], "moving": flags}
-        views = L.views_for("z1", ms)
-        near = views[-1]
-        check("LA3 ... it looks at the zones, and closely at what moves in them",
-              len(views) == 2 and views[0][0] < .1 and views[0][3] > .9 and views[0][2] < .6
-              and near[0] < .24 and near[2] > .26 and near[1] < .63 < near[3]
-              and abs(near[2] - near[0] - L.CLOSE_UP_MIN) < .001, str(views))
-        check("LA3 ... no close-up without movement, or when nearly everything moves",
-              len(L.views_for("z1", {**ms, "moving": bytearray(128 * 96)})) == 1
-              and L.close_up(bytes([1]) * (64 * 48), None) is None and L.close_up(None, None) is None)
+              and not L.counts_here(street, outside))
     finally:
         Z.set_zones("z1", None)
 
-    folder = SCRATCH / "labels" / "porch"
-    folder.mkdir(parents=True, exist_ok=True)
-    worker, model = SCRATCH / "fake_label_worker.py", SCRATCH / "model.onnx"
-    worker.write_text(FAKE_LABEL_WORKER, encoding="utf-8")
-    model.write_bytes(b"x")
-    ups, events = [], []
-    saved = (L.WORKER, L.MODEL, L.CFG_LABELS, L.ha_event, U.enqueue, L.THERMAL, L.LOOK_TIMEOUT_S, dict(M._MOTION))
-    person, cat, still = (["person", .9, .1, .1, .2, .3, 0], ["animal", .6, .5, .5, .6, .6, 0],
-                          ["vehicle", .9, .7, .7, .9, .9, 0])
+    # LA4 the settings and the download's yes
+    box = SCRATCH / "ai"
+    box.mkdir()
+    keep_dir, keep_set, keep_get, keep_down = S.DATA_DIR, dict(S.SETTINGS), dict(S.LIBS), dict(S.DOWNLOAD)
+    keep = (L.WORKER, L.ha_event, U.enqueue, L.THERMAL, dict(M._MOTION), M._motion_begin, L.DATA_DIR,
+            M._motion_cfg, list(L._SCANNERS), L._WAKEUP)
+    keep_models = {k: dict(v) for k, v in S.MODELS.items()}
+    ups, events, begun = [], [], []
+
+    def ask(body):
+        req = make_mocked_request("POST", "/api/ai")
+
+        async def read_json():
+            return body
+        req.json = read_json
+        return req
+
+    def packed(files):
+        import io
+        import zipfile
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as z:
+            for name, text in files.items():
+                z.writestr(name, text)
+        return raw.getvalue()
+    lib = packed({"ncnn/__init__.py": "x", "numpy/tests/big.py": "x"})
+    net = packed({"a/m.param": "7767517", "a/m.bin": "x", "LICENSE": "x"})
+    served = {"/lib.whl": lib, "/net.zip": net, "/bad.zip": net + b"!"}
+    hits = []
+
+    async def give(request):
+        hits.append(request.path)
+        return web.Response(body=served[request.path])
+    app = web.Application()
+    app.router.add_get("/{name}", give)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    root = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+
+    async def settled():
+        for _ in range(300):
+            if S._TASK["task"] is None or S._TASK["task"].done():
+                return
+            await asyncio.sleep(0.02)
     try:
-        L.WORKER, L.THERMAL, L.MODEL, L.CFG_LABELS = worker, SCRATCH / "no-thermal", model, True
+        S.DATA_DIR = L.DATA_DIR = box
+        S.LIBS.clear()
+        S.LIBS[__import__("platform").machine()] = [(root + "/lib.whl", sha(lib), 1_600_000)]
+        for m in S.MODELS.values():
+            m["get"] = (root + "/net.zip", sha(net), 2_400_000)
+        S.MODELS["yolox-tiny"]["get"] = (root + "/bad.zip", sha(net), 9_000_000)
+        S.load()
+        first = dict(S.SETTINGS)
+        no = await L.api_ai(ask({"enabled": True}))
+        check("LA4 the AI is off at first, and turning it on asks before a download",
+              first == {"enabled": False, "model": "nanodet-320", "objects": ["animal", "person", "vehicle"],
+                        "save_raw": True, "boxes": False}
+              and no.status == 409 and json.loads(no.body)["need_download"] is True
+              and json.loads(no.body)["mb"] == 4 and not hits and S.SETTINGS["enabled"] is False, str(no.body))
+        yes = json.loads((await L.api_ai(ask({"enabled": True, "download": True}))).body)
+        await settled()
+        S.SETTINGS["enabled"] = False
+        S.load()
+        check("LA4 ... after the yes it is downloaded, checked, unpacked and on, also after a restart",
+              yes["download"]["state"] == "downloading" and S.on() and S.DOWNLOAD["state"] == ""
+              and (S.lib_dir() / "ncnn" / "__init__.py").exists() and not (S.lib_dir() / "numpy").exists(), str(hits))
+        off = await L.api_ai(ask({"enabled": False}))
+        again = await L.api_ai(ask({"enabled": True}))
+        same = await L.api_ai(ask({"model": "nanodet-416"}))
+        check("LA4 ... off and on again, or the same files at another size, asks nothing",
+              [r.status for r in (off, again, same)] == [200] * 3 and len(hits) == 2 and S.on())
+        other = await L.api_ai(ask({"model": "yolox-tiny"}))
+        await L.api_ai(ask({"model": "yolox-tiny", "enabled": True, "download": True}))
+        await settled()
+        check("LA4 ... another model asks again; a file that is not the expected one is not used",
+              other.status == 409 and S.DOWNLOAD["state"] == "error" and not S.installed("yolox-tiny")
+              and S.SETTINGS["model"] == "nanodet-416" and S.on(), str(S.DOWNLOAD))
+        junk = await L.api_ai(ask({"model": "x", "objects": ["person", "train", 3], "boxes": "yes"}))
+        check("LA4 ... unknown values change nothing", junk.status == 200 and S.SETTINGS["objects"] == ["person"]
+              and S.SETTINGS["model"] == "nanodet-416" and S.SETTINGS["boxes"] is False)
+        S.save({"model": "nanodet-320", "objects": ["animal", "person", "vehicle"]})
+
+        # LA5 a camera whose motion wakes it
+        worker = SCRATCH / "fake_ai_worker.py"
+        worker.write_text(FAKE_AI_WORKER, encoding="utf-8")
+        L.WORKER, L.THERMAL, L._WAKEUP = worker, SCRATCH / "no-thermal", asyncio.Event()
         L.ha_event = lambda cid, kind, data: events.append((cid, kind, data))
         U.enqueue = lambda cid, files: ups.append((cid, [f.name for f in files]))
         M._MOTION.clear()
-        L._EVENTS.clear()
+        M._motion_cfg = lambda cid: {"cooldown": 5, "tail": 3, "level": 63, "path": str(box)}
 
-        def motion(cid):
-            M._MOTION[cid] = {"enabled": True, "recording": False, "hold": {"zone": None}, "tsbuf": _FakeBuf(),
-                              "rec_zone": None}
-            L.labels_motion(cid, new=True)
+        def begin(cid, by_ai=False):
+            begun.append((cid, by_ai, M._MOTION[cid].get("ai_pending")))
+            M._MOTION[cid]["recording"] = True
+        M._motion_begin = begin
+        frame = lambda first=0: bytes([first]) + bytes(L.FRAME_BYTES - 1)
+
+        def camera(cid, first=0):
+            M._MOTION[cid] = {**M._motion_state(cid), "enabled": True, "recording": False}
+            L._CAMS.pop(cid, None)
+            ring, now = L._cam(cid)["ring"], time.monotonic()
+            for n in range(12):
+                ring.append((now - 1.2 + n * .1, frame(first), n))
             return M._MOTION[cid]
+        ms = camera("c1", 9)
+        check("LA5 without a running AI the motion engine decides",
+              not L.ai_ready() and L.ai_motion("c1", ms, time.monotonic()) is False and not begun)
+        scanner = L._SCANNERS[0]
+        started = await scanner.start("nanodet-320")
+        woke = L.ai_motion("c1", ms, time.monotonic())
+        check("LA5 motion wakes it; the recording runs from there, and Home Assistant is not told yet",
+              started and woke and L.ai_awake("c1") and begun == [("c1", True, True)] and not events, str(begun))
+        a = L._cam("c1")["awake"]
+        found = await scanner.look(a["first"][1], L.FRAME, L.WHOLE)
+        check("LA5 ... the first look is at a frame from before the movement",
+              0.7 <= a["t"] - a["first"][0] <= 1.3 and found[0][0] == "person", str(found))
+        now = time.monotonic()
+        for n in range(6):
+            L.judged("c1", a, now + n * .15, [["person", .9, .4 + n * .02, .4, .5 + n * .02, .8]], L.WHOLE)
+        check("LA5 ... a person who moves makes it a recording, once told",
+              [e[1] for e in events] == ["motion_started", "object_detected"] and ms["labels"] == ["person"]
+              and not ms.get("ai_pending"), str(events))
 
-        def finish(cid, stem, *parts):
-            """The recording ends; parts: the seconds from now each file was closed."""
-            names = [f"{stem}-part{n:02d}.mp4" for n in range(1, len(parts) + 1)]
-            for name, ago in zip(names, parts):
-                (folder / name).write_bytes(b"x")
-                os.utime(folder / name, (time.time() + ago,) * 2)
-            M._MOTION[cid].update(clip_base=stem, clip_path=folder / names[0])
-            M._motion_finish_files(cid, M._MOTION[cid])
-            M._MOTION[cid]["recording"] = False
-            return sorted(p.name for p in folder.glob(f"{stem}*"))
+        # LA6 the files
+        folder = box / "porch"
+        folder.mkdir()
 
-        # LA4 one event, live
-        ms = motion("c1")
-        ms["tsbuf"].show(person, still)
-        looked = [await L.look_step(), await L.look_step()]
-        early = (list(ms["labels"]), list(events))
-        ms["recording"], ms["hold"] = True, None
-        L.labels_motion("c1")                          # the recording starts: the same event goes on
-        ms["tsbuf"].show(person, cat, still)
-        await L.look_step()
-        during = (list(ms["labels"]), [(e[1], e[2]["label"]) for e in events], list(ups))
-        check("LA4 it looks from the first motion on, at each keyframe once",
-              looked == [True, False] and early == (["person"], []), str((looked, early)))
-        check("LA4 ... Home Assistant hears of each kind once while it still records; a parked car is none",
-              during == (["animal", "person"], [("object_detected", "animal"), ("object_detected", "person")], []),
-              str(during))
-        got = finish("c1", "A-20261228-100000", 1)
-        last = events[-1]
-        check("LA4 ... the file gets its name as it closes, then upload and recording_saved",
-              got == ["A-20261228-100000-animal,person.mp4"] and ups == [("c1", got)]
-              and last[1] == "recording_saved" and last[2]["labels"] == ["animal", "person"]
-              and not L._EVENTS and ms["labels"] == [], str((got, ups, last)))
-        ups.clear(); events.clear()
+        def files(cid, stem, *ago):
+            out = []
+            for n, s in enumerate(ago, 1):
+                out.append(folder / f"{stem}-part{n:02d}.mp4")
+                out[-1].write_bytes(b"x")
+                os.utime(out[-1], (time.time() + s,) * 2)
+            L.ai_recording_saved(cid, out)
+            return sorted(p.relative_to(folder).as_posix() for p in folder.rglob(f"{stem}*"))
+        got = files("c1", "A-20261228-100000", 20, 60)
+        check("LA6 the file with the person gets the name; what follows without anyone is a raw detection",
+              got == ["A-20261228-100000-part01-person.mp4", "Raw detections/A-20261228-100000-part02.mp4"]
+              and ups == [("c1", ["A-20261228-100000-part01-person.mp4"])]
+              and events[-1][1] == "recording_saved" and events[-1][2]["labels"] == ["person"], str((got, ups)))
+        L._sleep("c1", "test")
 
-        # LA5 a long recording: each file by what was seen while it was recorded
-        ms = motion("c1")
-        ms["recording"], ms["hold"] = True, None
-        for find in (person, cat):
-            ms["tsbuf"].show(find)
-            await L.look_step()
-        event = L._EVENTS["c1"]
-        event["pictures"][0]["time"], event["pictures"][1]["time"] = time.time() - 50, time.time() - 5
-        got = finish("c1", "B-20261228-100000", -30, -10, 0)
-        check("LA5 each part of a long recording is named after what it shows",
-              got == ["B-20261228-100000-part01-person.mp4", "B-20261228-100000-part02.mp4",
-                      "B-20261228-100000-part03-animal.mp4"] and ups == [("c1", got)]
-              and events[-1][2]["labels"] == ["animal", "person"], str(got))
-        ups.clear(); events.clear()
+        def empty(cid, raw=True):
+            S.SETTINGS["save_raw"] = raw
+            one = camera(cid)
+            began = len(begun)
+            L.ai_motion(cid, one, time.monotonic())
+            w = L._cam(cid)["awake"]
+            w["t"] -= 5
+            for _ in range(4):
+                L.judged(cid, w, time.monotonic(), [], L.WHOLE)
+            return len(begun) - began, L.ai_awake(cid)
+        told = len(events)
+        kept, one = empty("c2"), files("c2", "B-20261228-100000", 1)
+        check("LA6 nothing there: it sleeps again, the file goes to the raw folder, nobody is told",
+              kept == (1, False) and one == ["Raw detections/B-20261228-100000-part01.mp4"]
+              and len(events) == told and len(ups) == 1, str((kept, one)))
+        check("LA6 ... with Save Raw Detections off nothing is recorded until something is recognized",
+              empty("c3", raw=False) == (0, False))
+        S.SETTINGS["save_raw"] = True
 
-        # LA6 two cameras take turns, each with its newest picture
-        one, two = motion("c1"), motion("c2")
-        asked, real_ask = [], L._ask
-        async def note(picture, views):
-            asked.append(json.loads(picture)["found"][0][0])
-            return await real_ask(picture, views)
-        L._ask = note
+        # LA7 what was not chosen, and what is parked
+        S.SETTINGS["objects"] = ["animal"]
+        one = camera("c4")
+        L.ai_motion("c4", one, time.monotonic())
+        w, now = L._cam("c4")["awake"], time.monotonic()
+        for n in range(6):
+            L.judged("c4", w, now + n * .15, [["person", .9, .4 + n * .02, .4, .5 + n * .02, .8]], L.WHOLE)
+        not_chosen = files("c4", "C-20261228-100000", 1)
+        S.SETTINGS["objects"] = ["animal", "person", "vehicle"]
+        one = camera("c5")
+        L.ai_motion("c5", one, time.monotonic())
+        w, now = L._cam("c5")["awake"], time.monotonic()
+        w["places"] = [(.9, .9)]
+        for n in range(8):
+            L.judged("c5", w, now + n * .15, [["vehicle", .9, .1, .1, .3, .3]], L.WHOLE)
+        parked = files("c5", "D-20261228-100000", 1)
+        check("LA7 a kind that was not chosen, and a parked car, are raw detections",
+              not_chosen == ["Raw detections/C-20261228-100000-part01.mp4"]
+              and parked == ["Raw detections/D-20261228-100000-part01.mp4"], str((not_chosen, parked)))
+
+        # LA8 it could not say: the recording is kept, and the AI looks at the file later
+        L._FILES.clear()
+        one = camera("c6")
+        L.ai_motion("c6", one, time.monotonic())
+        L._unjudged("c6", L._cam("c6")["awake"], "too busy")
+        busy = files("c6", "E-20261228-100000", 1)
+        waiting = [Path(f["file"]).name for f in L._FILES]
+        broke = await scanner.look(frame(1), L.FRAME, L.WHOLE)
+        check("LA8 too busy to judge: kept, for the AI to look at later",
+              busy == waiting == ["E-20261228-100000-part01.mp4"], str((busy, waiting)))
+        check("LA8 ... a process that dies says so, and the motion engine takes over",
+              broke is None and scanner.problem and not L.ai_ready()
+              and L.ai_motion("c1", camera("c1"), time.monotonic()) is False, str(scanner.problem))
+        for other in L._SCANNERS:
+            other.problem = other.problem or "test"
+        await L.file_step()
+        for other in L._SCANNERS[1:]:
+            other.problem = None
+        check("LA8 ... a file the AI cannot look at stays a normal recording",
+              (folder / "E-20261228-100000-part01.mp4").exists() and ups[-1][1] == ["E-20261228-100000-part01.mp4"]
+              and not L._FILES, str(ups))
+        S.SETTINGS["enabled"] = False
+        one = camera("c7")
+        plain = files("c7", "F-20261228-100000", 1)
+        check("LA8 ... with the AI off a recording is what it always was",
+              plain == ["F-20261228-100000-part01.mp4"] and events[-1][1] == "recording_saved"
+              and events[-1][2]["labels"] == [] and not L._FILES)
+
+        # LA9 a file from a 4K-only camera
+        cells = None
+        car = ["vehicle", .9, .1, .1, .3, .3]
+        man = ["person", .55, .5, .5, .6, .8]
+        check("LA9 File AI: 2 finds or a sure one count; a parked car and what was not chosen do not",
+              L.recognized([[car], [car], [car, man], [car, man]], cells, ["person", "vehicle"]) == ["person"]
+              and L.recognized([[car], [car, man]], cells, ["person"]) == []
+              and L.recognized([[], [["animal", .8, .1, .1, .2, .2]]], cells, ["animal"]) == ["animal"]
+              and L.recognized([[], [["animal", .8, .1, .1, .2, .2]]], cells, ["person"]) == [])
+
+        # LA10 small movement: something that keeps going wakes, a flash does not
+        from PIL import Image, ImageDraw
+
+        def pictures(cid, spots):
+            L._CAMS.pop(cid, None)
+            base_t, woke_at = 1000.0, None
+            for n, spot in enumerate(spots):
+                im = Image.new("L", L.FRAME, 90)
+                if spot:
+                    ImageDraw.Draw(im).rectangle([spot[0], spot[1], spot[0] + 20, spot[1] + 40], fill=200)
+                hit = L.small_motion(cid, base_t + n * .25, im.tobytes() + bytes([128]) * (L.FRAME_BYTES - 960 * 480))
+                woke_at = n if hit and woke_at is None else woke_at
+            return woke_at
+        M._MOTION["s1"] = {**M._motion_state("s1"), "enabled": True}
+        walk = pictures("s1", [None] * 6 + [(300 + 12 * n, 200) for n in range(12)])
+        flash = pictures("s1", [None] * 6 + [(300, 200)] + [None] * 12)
+        check("LA10 a small thing that keeps moving wakes the AI within 2 seconds, one flash does not",
+              walk is not None and walk - 6 <= 8 and flash is None, str((walk, flash)))
+
+        # LA11 under load the AI slows down, and says so only then
+        load = dict(L._LOAD)
         try:
-            for n in range(2):
-                one["tsbuf"].show(["person", .1, 0, 0, .1, .1, 0])
-                one["tsbuf"].show(person)
-                two["tsbuf"].show(cat)
-                await L.look_step()
-                await asyncio.sleep(0.03)              # Windows' clock ticks every 16 ms
-                one["tsbuf"].show(person)
-                await L.look_step()
-                await asyncio.sleep(0.03)
+            L._LOAD.update(allowed=3, full=0, easy=0)
+            for _ in range(L.CPU_FOR_S + 1):
+                L.load_step(.99, 3)
+            fewer = L._LOAD["allowed"]
+            for _ in range(3 * L.CPU_FOR_S + 3):
+                L.load_step(.3, 3)
+            check("LA11 a full processor: fewer AI processes, never none; an easy one: all again",
+                  1 <= fewer < 3 and L._LOAD["allowed"] == 3, str((fewer, L._LOAD)))
         finally:
-            L._ask = real_ask
-        check("LA6 two cameras take turns", sorted(asked[:2]) == ["animal", "person"]
-              and sorted(asked[2:]) == ["animal", "person"], str(asked))
+            L._LOAD.clear()
+            L._LOAD.update(load)
 
-        # LA7 a start that is cancelled (a light) leaves nothing behind
-        one["hold"] = two["hold"] = None
-        await L.look_step()
-        for e in L._EVENTS.values():
-            e["quiet"] -= L.LEFT_S + 1
-        await L.look_step()
-        check("LA7 a cancelled start is forgotten, and Home Assistant heard nothing",
-              not L._EVENTS and not events and one["labels"] == [], str((L._EVENTS, events)))
-
-        # LA8 failures: the recording always goes on, under its plain name
-        async def fails(raw, stem):
-            ms = motion("c1")
-            ms["recording"], ms["hold"] = True, None
-            ms["tsbuf"].show(raw=raw)
-            await L.look_step()
-            state = (finish("c1", stem, 1), L.available(), L._WORKER["proc"] is None)
-            L._WORKER["retry_at"] = 0.0
-            return state
-        bad = await fails("broken", "C-20261228-100000")
-        crash = await fails("crash", "D-20261228-100000")
-        L.LOOK_TIMEOUT_S = 0.5
-        await L._start()
-        hang = await fails("hang", "E-20261228-100000")
-        L.LOOK_TIMEOUT_S = saved[6]
-        L.THERMAL = SCRATCH / "thermal"
-        L.THERMAL.write_text("76200\n", encoding="utf-8")
-        hot = await fails(json.dumps({"found": [person]}), "F-20261228-100000")
-        L.THERMAL = SCRATCH / "no-thermal"
-        check("LA8 a picture it cannot read, or a processor at 75 degrees: the recording is saved",
-              bad == (["C-20261228-100000.mp4"], True, False) and hot[:2] == (["F-20261228-100000.mp4"], True),
-              str((bad, hot)))
-        check("LA8 ... a crash or a hang ends the process and pauses it",
-              crash == (["D-20261228-100000.mp4"], False, True) and hang == (["E-20261228-100000.mp4"], False, True),
-              str((crash, hang)))
-        check("LA8 ... every one of them was uploaded and announced", len(ups) == 4
-              and [e[1] for e in events] == ["recording_saved"] * 4, str(events))
-        ups.clear(); events.clear()
-
-        # LA9 switched off, or nothing recognized: saved as before 5.0.0
-        L.CFG_LABELS = False
-        ms = motion("c1")
-        off = (not L._EVENTS, finish("c1", "G-20261228-100000", 1))
-        L.CFG_LABELS = True
-        ms = motion("c1")
-        ms["recording"], ms["hold"] = True, None
-        ms["tsbuf"].show()
-        await L.look_step()
-        none = finish("c1", "H-20261228-100000", 1)
-        check("LA9 the setting off, or nothing recognized: the recording is kept, its name unchanged",
-              off == (True, ["G-20261228-100000.mp4"]) and none == ["H-20261228-100000.mp4"] and len(ups) == 2,
-              str((off, none)))
-
-        L.CFG_KEEP_UNRECOGNIZED = False
+        # LA12 the Storage tab and Overwrite know the raw folder
+        old_media, cd.MEDIA_DIR = cd.MEDIA_DIR, box
+        ST = sys.modules["anycam_storage"]
+        st_media, ST.MEDIA_DIR = ST.MEDIA_DIR, box
         try:
-            gone, stay = [], []
-            for stem, show, out in (("I", {"raw": json.dumps({"found": []})}, gone), ("J", {"raw": "broken"}, stay),
-                                    ("K", {"raw": json.dumps({"found": [person]})}, stay), ("L", None, stay)):
-                ms = motion("c1")
-                ms["recording"], ms["hold"] = True, None
-                if show:
-                    ms["tsbuf"].show(**show)
-                    await L.look_step()
-                out += finish("c1", f"{stem}-20261228-100000", 1)
+            listing = json.loads((await cd.api_storage_list(None)).body)
         finally:
-            L.CFG_KEEP_UNRECOGNIZED = True
-        check("LA9 ... with keep_unrecognized off only that one is deleted, never one the AI could not look at",
-              gone == [] and stay == ["J-20261228-100000.mp4", "K-20261228-100000-person.mp4",
-                                      "L-20261228-100000.mp4"] and len(ups) == 5, str((gone, stay)))
+            cd.MEDIA_DIR, ST.MEDIA_DIR = old_media, st_media
+        raw = next((f for f in listing["folders"] if f.get("parent") == "porch"), {})
+        old = [c[2].relative_to(box).as_posix() for c in D._candidates([box], time.time() + 9999)]
+        check("LA12 the raw folder is listed inside its camera's folder, and Overwrite can empty it",
+              raw.get("folder") == "porch/Raw detections" and raw["count"] == 4
+              and "porch/Raw detections/B-20261228-100000-part01.mp4" in old
+              and raw["files"][0]["path"].startswith("porch/Raw detections/"), str((raw, old))[:600])
 
-        # LA9b the Storage list while a file gets its name
+        # LA13 the Storage list while a file gets its name
         storage, real_iter = SCRATCH / "labels-storage", Path.iterdir
         (storage / "porch").mkdir(parents=True)
         (storage / "porch" / "L-20261228-100000-person.mp4").write_bytes(b"x")
@@ -8537,62 +8606,64 @@ async def test_500():
             listing = json.loads((await cd.api_storage_list(None)).body)
         finally:
             Path.iterdir, cd.MEDIA_DIR = real_iter, old_media
-        check("LA9 ... the Storage list leaves out a file renamed while it is made",
+        check("LA13 the Storage list leaves out a file renamed while it is made",
               [f["name"] for f in listing["folders"][0]["files"]] == ["L-20261228-100000-person.mp4"], str(listing))
+
+        # LA14 what ONNX Runtime left behind
+        left = box / ".cache" / "Microsoft" / "DeveloperTools" / ".onnxruntime"
+        left.mkdir(parents=True)
+        (left / "id").write_text("x", encoding="utf-8")
+        S.cleanup_old()
+        check("LA14 the files of ONNX Runtime are deleted, with their empty folders",
+              not left.exists() and not (box / ".cache" / "Microsoft").exists())
 
         data = HA.recording_event_data([Path("/media/anycam/Porch/x-person.mp4")], ["person"])
         const = (REPO / "ha_integration" / "anycam" / "const.py").read_text(encoding="utf-8")
-        check("LA9 Home Assistant's events carry the labels, and its integration knows object_detected",
+        check("LA15 Home Assistant's events carry the labels, and its integration knows object_detected",
               data["labels"] == ["person"] and data["media_content_id"].endswith("Porch/x-person.mp4")
               and '"object_detected"' in const, str(data))
     finally:
-        await L._stop()
-        L._EVENTS.clear()
-        L._WORKER["retry_at"] = 0.0
-        (L.WORKER, L.MODEL, L.CFG_LABELS, L.ha_event, U.enqueue, L.THERMAL, L.LOOK_TIMEOUT_S, mot) = saved
+        await runner.cleanup()
+        await L._SCANNERS[0].stop()
+        L._SCANNERS[0].problem, L._SCANNERS[0].retry_at = None, 0.0
+        L._CAMS.clear()
+        L._FILES.clear()
+        (L.WORKER, L.ha_event, U.enqueue, L.THERMAL, mot, M._motion_begin, L.DATA_DIR, M._motion_cfg,
+         _scanners, L._WAKEUP) = keep
+        S.DATA_DIR = keep_dir
+        for store, was in ((S.SETTINGS, keep_set), (S.LIBS, keep_get), (S.DOWNLOAD, keep_down),
+                           (S.MODELS, keep_models)):
+            store.clear()
+            store.update(was)
         M._MOTION.clear()
         M._MOTION.update(mot)
 
-    # LA10 the newest whole keyframe of a recording stream
-    def pkt(pid, start=False, key=False, fill=0):
-        head = bytes([0x47, (0x40 if start else 0) | pid >> 8, pid & 0xFF, 0x30 if key else 0x10])
-        return (head + (bytes([1, 0x40]) if key else b"")).ljust(188, bytes([fill]))
-    V = M.TS_VIDEO_PID
-    psi = pkt(0, True) + pkt(M.TS_PMT_PID, True)
-    first = pkt(V, True, True, 1) + pkt(V, fill=2)
-    buf = M._TsBuffer()
-    buf.feed(psi + first, 10.0)
-    unfinished = buf.keyframe()
-    buf.feed(pkt(V + 1, True, fill=9) + pkt(V, True, fill=3), 10.2)       # audio, then the next picture
-    whole_one = buf.keyframe()
-    buf.feed(pkt(V, True, True, 4), 11.0)
-    check("LA10 a keyframe is used once the next picture begins, without the sound; until then the one before",
-          unfinished is None and whole_one == (10.0, psi + first) and buf.keyframe() == whole_one)
-
-    # LA11 the recognition process itself (NumPy is in the add-on, not on every test machine)
+    # LA16 the recognition process itself (NumPy is not on every test machine)
     try:
         import numpy as np
     except ImportError:
-        print("  SKIP  LA11 NumPy is not installed here")
+        print("  SKIP  LA16 NumPy is not installed here")
         return
     sys.path.insert(0, str(REPO))
-    import anycam_label_worker as W
-    pic = np.zeros((2160, 3840, 3), np.uint8)
-    pic[1080:, 1920:] = 200
-    square, back = W.cut_out(pic, [0, 0, 1, 1])
-    close, close_back = W.cut_out(pic, [.5, .5, .75, .75])
-    check("LA11 a view fits the model's square, centred on grey; a close-up is cut at full size",
-          square.shape == (448, 448, 3) and back[3:] == (0, 98) and square[0, 0, 0] == W.PAD
-          and square[340, 440, 0] == 200 and close_back[:2] == (1920, 1080) and close[224, 224, 0] == 200)
-    boxes = np.array([[0, 98, 224, 350], [4, 98, 224, 350], [0, 98, 224, 350], [10, 98, 20, 110]], np.float32)
+    import anycam_ai_worker as W
+    names = ("person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat")
+    check("LA16 the classes: airplane and boat are vehicles, a train and furniture are nothing",
+          [W.CLASSES.get(n) for n in range(len(names))] == ["person"] + ["vehicle"] * 5 + [None] + ["vehicle"] * 2
+          and W.CLASSES.get(56) is None and W.CLASSES.get(73) == "carried" and W.CLASSES.get(36) is None)
+    luma = np.zeros((480, 960), np.uint8)
+    luma[240:, 480:] = 235
+    pic = luma.tobytes() + bytes([128]) * (960 * 480 // 2)
+    close = W.cut_out(pic, 960, 480, [.5, .5, .75, .75], (320, 192))
+    full = W.cut_out(pic, 960, 480, [0, 0, 1, 1], (320, 192))
+    check("LA16 ... a view is cut from the frame and resized, grey stays grey",
+          full.shape == (192, 320, 3) and full[0, 0].max() == 0 and full[150, 250].min() >= 254
+          and close.min() >= 254)
+    boxes = np.array([[0, 0, 160, 192], [4, 0, 160, 192], [0, 0, 160, 192], [10, 9, 20, 11]], np.float32)
     scores = np.zeros((4, 80), np.float32)
     scores[0, 0], scores[1, 0], scores[2, 15], scores[3, 56] = .9, .8, .5, .9     # person twice, cat, chair
-    got = W.finds(boxes, scores, back, (3840, 2160))
-    near = W.finds(boxes, scores, close_back, (3840, 2160))
-    check("LA11 ... overlapping boxes count once, a cat is an animal, a chair is nothing",
-          [g[:2] for g in got] == [["person", .9], ["animal", .5]] and got[0][2:] == [0, 0, .5, 1], str(got))
-    check("LA11 ... a close-up's box is placed in the whole picture",
-          near[0][2:] == [.5, .5, .625, .75], str(near))
+    got = W.pick(lambda ok: boxes[ok], scores, (320, 192), 0)
+    check("LA16 ... overlapping boxes count once, a cat is an animal, a chair is nothing",
+          sorted(g[:2] for g in got) == [["animal", .5], ["person", .9]] and got[0][2:] == [0, 0, .5, 1], str(got))
 
 
 async def test_500_rc2():
