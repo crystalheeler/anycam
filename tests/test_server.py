@@ -560,7 +560,7 @@ async def test_265():
           not any(k in html for k in ("focus-res-sel", "focus-fps-sel", "focusResetAuto()",
                                       ">Auto<", "focus-ctrl-group")))
     check("G4 3.0.1 (C20): the Classic button is gone", "focusUseClassic" not in html
-          and 'id="focus-classic-grp"' not in html and ">Classic<" not in html)
+          and 'id="focus-classic-grp"' not in html and ">Classic</button>" not in html)
     check("G4 'decoded on this device' text removed", "decoded on this device" not in html)
     check("G4 loading message in the overlay",
           'id="focus-loading"' in html and "Loading feed, please wait" in html)
@@ -1018,14 +1018,23 @@ async def test_cam_settings():
     src = repo_source()
     check("L10 recording uses the camera's folder and file length",
           'cam_dir  = await _ensure_cam_dir(camera, Path(cfg["path"]))' in src
-          and '"-segment_time", str(cfg["clip_s"]),' in src)
+          and 'file_s = 2 * cfg["clip_s"]' in src and '"-segment_time", str(file_s),' in src)
     html = cd.build_html()
     check("L11 card: cog opens the settings; Test Stream gone",
           "openCamSettings(" in html and "card-cog" in html and "Test Stream" not in html
           and "testStream" not in html)
     check("L11 slider: 1 to 100, value shown as it moves",
           '<input type="range" id="cs-level" min="1" max="100" step="1" oninput="csLevelShow()">' in html
-          and "Less sensitive" in html and "More sensitive" in html)
+          and 'id="cs-level-val"' in html)
+    check("C49 the PTZ text is in the Zones title bar, and the old one is gone",
+          html.index("<h4>Zones</h4>") < html.index("NOT FOR USE WITH PTZ CAMERAS") < html.index('id="cs-zones"')
+          and "If the camera turns" not in html)
+    check("C49 Local Storage Path, Global Settings next to Remote Storage, Defaults asks first",
+          '<label for="cs-path">Local Storage Path</label>' in html
+          and html.index('onclick="openGlobalSettings()"') < html.index('onclick="openUpload(_csCamId)"')
+          and 'id="cs-reset" onclick="csResetAsk(true)"' in html and "Are you sure?" in html)
+    check("C49 no style of the old cog menu is left",
+          not any(x in html for x in ("cs-section", "cs-ends", "cs-slider", "cs-label", 'class="cs-zone"')))
     check("L12 Identity starts with protocol, IP and port",
           "rows.push(['Protocol'" in html and html.index("rows.push(['Protocol'") < html.index("rows.push(['IP address'")
           < html.index("rows.push(['Port'") < html.index("rows.push(['Manufacturer'"))
@@ -8025,7 +8034,33 @@ async def test_470():
         check("KA8 C40 a camera set to Off sends no alert, whatever the Configuration tab says",
               r.status == 200 and d["alert"] == "off" and F.alert_after_s("camA") is None, str(d))
         saved_file = json.loads((Path(cd.DATA_DIR) / F.ALERT_FILE).read_text(encoding="utf-8"))
-        check("KA8 ... kept in the add-on's data folder", saved_file == {"camA": "off"}, str(saved_file))
+        check("KA8 ... kept in the add-on's data folder", saved_file == {"camA": "off", F.ALERT_TAB_KEY: "10s"}, str(saved_file))
+
+        # 5.0.0-rc9 (C49): a changed Configuration tab value replaces the cameras' own
+        def restart(tab: str) -> dict:
+            F.CFG_FEED_ALERT = tab
+            F._ALERTS.clear(); F._ALERTS_LOADED["done"] = False
+            F._alerts_load()
+            return json.loads((Path(cd.DATA_DIR) / F.ALERT_FILE).read_text(encoding="utf-8"))
+        restart("10s")
+        check("C49 a restart with the same Configuration tab value keeps the camera's own choice",
+              F.alert_choice("camA") == "off")
+        F._ALERTS["camB"] = "1h"; F._alerts_save()
+        kept = restart("5min")
+        check("C49 ... a changed one replaces the cameras' times, once, but one that is Off stays Off",
+              F.alert_choice("camB") == "global" and F.alert_after_s("camB") == 300
+              and F.alert_choice("camA") == "off" and F.alert_after_s("camA") is None
+              and kept == {F.ALERT_TAB_KEY: "5min", "camA": "off"}, str(kept))
+        F._ALERTS["camA"] = "30s"; F._alerts_save()
+        restart("5min")
+        check("C49 ... a choice made after that counts again", F.alert_after_s("camA") == 30)
+        (Path(cd.DATA_DIR) / F.ALERT_FILE).write_text('{"camA": "1h"}', encoding="utf-8")
+        kept = restart("5min")
+        check("C49 the first start after the update keeps every camera's choice",
+              F.alert_choice("camA") == "1h" and kept == {"camA": "1h", F.ALERT_TAB_KEY: "5min"}, str(kept))
+        check("C49 the choice that follows the tab says where its value comes from",
+              F._choices()[0] == {"value": "global", "label": "5min (See App Settings Config Tab)"})
+        F.CFG_FEED_ALERT = "10s"
         req = make_mocked_request("POST", "/api/cameras/camA/feed", match_info={"camera_id": "camA"})
         async def body_bad():
             return {"alert": "3s"}
@@ -8383,7 +8418,8 @@ async def test_500():
         no = await L.api_ai(ask({"enabled": True}))
         check("LA4 the AI is off at first, and turning it on asks before a download",
               first == {"enabled": False, "model": "nanodet-320", "objects": ["animal", "person", "vehicle"],
-                        "save_raw": True, "boxes": False}
+                        "save_raw": True, "boxes": False, "small_motion": True, "alerts": [], "alert_push": True,
+                        "confidence": S.CONFIDENCE}
               and no.status == 409 and json.loads(no.body)["need_download"] is True
               and json.loads(no.body)["mb"] == 4 and not hits and S.SETTINGS["enabled"] is False, str(no.body))
         yes = json.loads((await L.api_ai(ask({"enabled": True, "download": True}))).body)
@@ -8463,9 +8499,9 @@ async def test_500():
             L.ai_recording_saved(cid, out)
             return sorted(p.relative_to(folder).as_posix() for p in folder.rglob(f"{stem}*"))
         got = files("c1", "A-20261228-100000", 20, 60)
-        check("LA6 the file with the person gets the name; what follows without anyone is a raw detection",
-              got == ["A-20261228-100000-part01-person.mp4", "Raw detections/A-20261228-100000-part02.mp4"]
-              and ups == [("c1", ["A-20261228-100000-part01-person.mp4"])]
+        both = ["A-20261228-100000-part01-person.mp4", "A-20261228-100000-part02.mp4"]
+        check("LA6 the file with the person gets the name, and the event's other file stays with it",
+              got == both and ups == [("c1", both)]
               and events[-1][1] == "recording_saved" and events[-1][2]["labels"] == ["person"], str((got, ups)))
         L._sleep("c1", "test")
 
@@ -8514,7 +8550,7 @@ async def test_500():
         L.ai_motion("c6", one, time.monotonic())
         L._unjudged("c6", L._cam("c6")["awake"], "too busy")
         busy = files("c6", "E-20261228-100000", 1)
-        waiting = [Path(f["file"]).name for f in L._FILES]
+        waiting = [Path(p).name for f in L._FILES for p in f["files"]]
         broke = await scanner.look(frame(1), L.FRAME, L.WHOLE)
         check("LA8 too busy to judge: kept, for the AI to look at later",
               busy == waiting == ["E-20261228-100000-part01.mp4"], str((busy, waiting)))
@@ -8540,11 +8576,45 @@ async def test_500():
         cells = None
         car = ["vehicle", .9, .1, .1, .3, .3]
         man = ["person", .55, .5, .5, .6, .8]
-        check("LA9 File AI: 2 finds or a sure one count; a parked car and what was not chosen do not",
-              L.recognized([[car], [car], [car, man], [car, man]], cells, ["person", "vehicle"]) == ["person"]
-              and L.recognized([[car], [car, man]], cells, ["person"]) == []
-              and L.recognized([[], [["animal", .8, .1, .1, .2, .2]]], cells, ["animal"]) == ["animal"]
-              and L.recognized([[], [["animal", .8, .1, .1, .2, .2]]], cells, ["person"]) == [])
+        cat, sure = ["animal", .5, .1, .1, .2, .2], S.start_scores()
+        check("LA9 File AI: found in 2 frames counts; a parked car and what was not chosen do not",
+              L.recognized([[car], [car], [car, man], [car, man]], cells, ["person", "vehicle"], sure) == ["person"]
+              and L.recognized([[car], [car, man]], cells, ["person"], sure) == []
+              and L.recognized([[], [cat], [cat]], cells, ["animal"], sure) == ["animal"]
+              and L.recognized([[cat], [cat]], cells, ["person"], sure) == [])
+        one = ["person", .65, .1, .1, .2, .2]
+        check("LA9 ... one find of 60% or more is enough, but never below the kind's confidence",
+              L.recognized([[], [one]], cells, ["person"], sure) == ["person"]
+              and L.recognized([[], [one]], cells, ["person"], {**sure, "person": .7}) == []
+              and L.recognized([[], [cat]], cells, ["animal"], sure) == [])
+        check("LA9 ... each kind needs its own confidence",
+              L.recognized([[man], [man]], cells, ["person"], {**sure, "person": .56}) == []
+              and L.recognized([[man], [man]], cells, ["person"], {**sure, "person": .55}) == ["person"])
+
+        # 5.0.0-rc9: the files of one recording stay together
+        long = [folder / f"G-20261228-100000-part0{n}.mp4" for n in (1, 2)]
+        none = [folder / f"H-20261228-100000-part0{n}.mp4" for n in (1, 2)]
+        for p in (*long, *none):
+            p.write_bytes(b"x")
+        scan, ready = L._scan_file, L.ai_ready
+
+        async def scanned(_cid, path, _job):
+            return ["person"] if path == long[1] else []
+        try:
+            L._scan_file, L.ai_ready = scanned, lambda: True
+            L._file_later("c8", long)
+            L._file_later("c8", none)
+            await L.file_step()
+            await L.file_step()
+        finally:
+            L._scan_file, L.ai_ready = scan, ready
+        left = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("[GH]-*"))
+        check("LA9 ... a find in one file keeps the whole event; without one all of it is a raw detection",
+              left == ["G-20261228-100000-part01.mp4", "G-20261228-100000-part02-person.mp4",
+                       "Raw detections/H-20261228-100000-part01.mp4", "Raw detections/H-20261228-100000-part02.mp4"]
+              and not L._FILES, str(left))
+        for p in folder.rglob("[GH]-*"):
+            p.unlink()
 
         # LA10 small movement: something that keeps going wakes, a flash does not
         from PIL import Image, ImageDraw
@@ -8565,6 +8635,239 @@ async def test_500():
         check("LA10 a small thing that keeps moving wakes the AI within 2 seconds, one flash does not",
               walk is not None and walk - 6 <= 8 and flash is None, str((walk, flash)))
 
+        # 5.0.0-rc9: zones use their own sensitivity, and an ignored place does not grow
+        walk_at = [None] * 6 + [(300 + 12 * n, 200) for n in range(12)]
+        square = [{"name": "Z", "level": 1, "closed": True, "points": [[0, 0], [1, 0], [1, 1], [0, 1]]}]
+        overall, M._motion_area_now = M._motion_area_now, lambda cid: 1.0
+        try:
+            Z.set_zones("s1", {"zones": square, "zones_only": True})
+            low = pictures("s1", walk_at)
+            square[0]["level"] = 100
+            Z.set_zones("s1", {"zones": square, "zones_only": True})
+            M._motion_area_now = lambda cid: 74.0
+            high = pictures("s1", walk_at)
+        finally:
+            M._motion_area_now = overall
+            Z.set_zones("s1", None)
+        check("LA10 ... inside a zone the zone's sensitivity counts, not the camera's",
+              low is None and high is not None, str((low, high)))
+        place = L._cam("s2")
+        L._mute(place, [.4, .4, .5, .5], 0.0)
+        first = dict(place["muted"][0])
+        L._mute(place, [.42, .42, .54, .54], 30.0)
+        check("LA10 ... an ignored place is ignored longer, but does not grow",
+              len(place["muted"]) == 1 and place["muted"][0]["box"] == first["box"]
+              and (first["rest"], place["muted"][0]["rest"]) == (20.0, 40.0), str(place["muted"]))
+
+        # LA20 5.0.0-rc9: the once-a-second looks
+        def looks(cid, *pics, gap=1.0):
+            """The looks (their number) after which the AI was awake."""
+            camera(cid)
+            M._MOTION[cid]["detector_live"] = True
+            L._CAMS[cid]["round"] = r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False,
+                                         "number": 0, "seen": None}
+            for n, finds in enumerate(pics, 1):
+                L.round_judged(cid, r, 1000.0 + n * gap, [list(f) for f in finds])
+                if L.ai_awake(cid):
+                    by = L._cam(cid)["awake"]["by"]
+                    L._sleep(cid, "test")
+                    return n, by
+            return None
+        man_at = lambda x, score=.5: ("person", score, x, .4, x + .05, .6)      # its size: 0.1
+        car_at = lambda x: ("vehicle", .8, x, .1, x + .2, .3)
+        real_ready, L.ai_ready = L.ai_ready, lambda: True
+        try:
+            check("LA20 a once-a-second look: a quarter of its size away wakes the AI, less does not",
+                  looks("r1", [man_at(.3)], [man_at(.326)]) == (2, "once-a-second look")
+                  and looks("r1", [man_at(.3)], [man_at(.32)], [man_at(.31)]) is None)
+            check("LA20 ... what only appears, sits still or is parked does not",
+                  looks("r1", [], [man_at(.3)], [man_at(.3)], [man_at(.3)]) is None
+                  and looks("r1", *[[car_at(.1)]] * 9) is None)
+            check("LA20 ... one found here and the next there: the third must go on the same way",
+                  looks("r1", [car_at(.1)], [car_at(.6)], [car_at(.6)]) is None
+                  and looks("r1", [car_at(.0)], [car_at(.3)], [car_at(.6)]) == (3, "once-a-second look"))
+            check("LA20 ... only kinds that are recorded, as sure as their confidence says",
+                  looks("r1", [man_at(.3, .3)], [man_at(.4, .3)]) is None
+                  and looks("r1", *[[("sports", .9, .3 + n * .1, .4, .4 + n * .1, .5)] for n in range(4)]) is None)
+            two = [camera("r2"), camera("r3")]
+            for m in two:
+                m["detector_live"] = True
+            for cid in list(L._CAMS):
+                if cid not in ("r2", "r3"):
+                    L._CAMS.pop(cid)
+            for cid in list(M._MOTION):
+                if cid not in ("r2", "r3"):
+                    M._MOTION.pop(cid)
+            t0 = time.monotonic()
+            order = []
+            for _ in range(3):
+                job = L._next_round(t0)
+                order.append(job and job[0])
+                if job:
+                    job[1].update(at=t0, number=job[2][2])
+            for cid in ("r2", "r3"):
+                L._CAMS[cid]["ring"].append((t0 + 1, frame(), 99))
+            again = L._next_round(t0 + 1.0)
+            L.ai_motion("r3", two[1], t0 + 1)
+            stopped = L._next_round(t0 + 1.0), L._CAMS["r2"]["round"]
+            L._sleep("r3", "test")
+            check("LA20 ... each camera once a second; they stop everywhere while the AI is awake anywhere",
+                  sorted(order[:2]) == ["r2", "r3"] and order[2] is None and again is not None
+                  and stopped == (None, None) and L._next_round(t0 + 1.0) is not None, str(order))
+
+            four = M._MOTION.setdefault("r5", M._motion_state("r5"))
+            four.update(enabled=True, recording=True, detector_live=False)
+            held = L._next_round(t0 + 1.0)
+            four["recording"] = False
+            check("LA20 ... motion on a 4K-only camera stops them too, until its recording ends",
+                  held is None and L._next_round(t0 + 1.0) is not None)
+            M._MOTION.pop("r5")
+
+            # a camera without a small stream: its snapshots
+            from io import BytesIO
+            four = camera("r4")
+            four["detector_live"] = False
+            pic = BytesIO()
+            Image.new("RGB", (640, 360), (200, 30, 30)).save(pic, "JPEG")
+            L._CAMS["r4"]["ring"].clear()
+            L.ai_snapshot("r4", pic.getvalue())
+            L.ai_snapshot("r4", pic.getvalue())
+            ring = list(L._CAMS["r4"]["ring"])
+            whole = L._whole_frame(ring[0][1])
+            r = {"tracker": T.Tracker(S.start_scores()), "at": 0.0, "busy": False, "number": 0, "seen": None}
+            n = len(begun)
+            for i in range(3):
+                L.round_judged("r4", r, 1000.0 + 4 * i, [list(man_at(.3 + .05 * i))])
+            check("LA20 ... a 4K-only camera: each new snapshot, and a find starts a recording for File AI",
+                  len(ring) == 1 and len(whole) == L.FRAME_BYTES and not L.ai_awake("r4")
+                  and begun[n:] == [("r4", False, None)], str((len(ring), begun[n:])))
+        finally:
+            L.ai_ready = real_ready
+
+        # LA21 5.0.0-rc9: small movement has a switch, and what it finds nothing in is a raw detection
+        real_ready, L.ai_ready, real_small = L.ai_ready, lambda: True, L.small_motion
+        L.small_motion = lambda *_a: ([.4, .4, .5, .5], [(.45, .45)])
+        try:
+            camera("t1")
+            S.SETTINGS["small_motion"] = False
+            L.ai_frame("t1", frame())
+            off = L.ai_awake("t1")
+            S.SETTINGS["small_motion"] = True
+            n = len(begun)
+            L.ai_frame("t1", frame())
+            by = (L._cam("t1")["awake"] or {}).get("by")
+            check("LA21 the small-movement switch; what it starts is recorded, so a miss is a raw detection",
+                  off is False and by == "small movement" and begun[n:] == [("t1", True, True)], str((off, by, begun[n:])))
+            L._unjudged("t1", L._cam("t1")["awake"], "too busy")
+            check("LA21 ... too busy to judge it: File AI looks at the recording",
+                  bool(M._MOTION["t1"]["ai_event"]["unjudged"]))
+            S.SETTINGS["save_raw"] = False
+            n = len(begun)
+            camera("t2")
+            L.ai_frame("t2", frame())
+            L._unjudged("t2", L._cam("t2")["awake"], "too busy")
+            check("LA21 ... with Save Raw Detections off it records nothing by itself", len(begun) == n)
+        finally:
+            L.ai_ready, L.small_motion = real_ready, real_small
+            S.SETTINGS["save_raw"] = True
+
+        # LA22 5.0.0-rc9: the confidence of each kind
+        def person_at(percent, score):
+            S.SETTINGS["confidence"] = {**S.CONFIDENCE, "person": percent}
+            m = camera("u1")
+            M._MOTION["u1"]["ai_event"] = None
+            L.ai_ready, was = lambda: True, L.ai_ready
+            try:
+                L.ai_motion("u1", m, time.monotonic())
+            finally:
+                L.ai_ready = was
+            w, t1 = L._cam("u1")["awake"], time.monotonic()
+            for i in range(8):
+                L.judged("u1", w, t1 + i * .15, [["person", score, .4 + i * .02, .4, .5 + i * .02, .8]], L.WHOLE)
+            L._sleep("u1", "test")
+            return w["seen"]
+        check("LA22 a find counts from the confidence its kind has",
+              S.CONFIDENCE == {"animal": 20, "carried": 50, "electronics": 50, "person": 35, "sports": 50, "vehicle": 35}
+              and person_at(35, .36) and not person_at(35, .34) and person_at(20, .21) and not person_at(70, .65))
+        await L.api_ai(ask({"confidence": {"person": 41, "animal": 19, "vehicle": 91, "sports": True, "x": 50}}))
+        S.load()
+        check("LA22 ... each is stored on its own, only from 20 to 90 percent, also after a restart",
+              S.SETTINGS["confidence"] == {**S.CONFIDENCE, "person": 41}, str(S.SETTINGS["confidence"]))
+        S.save({"confidence": S.CONFIDENCE})
+        old = S._file().read_text(encoding="utf-8")
+        S._file().write_text(json.dumps({"enabled": True, "model": "nanodet-416", "objects": list(S.KINDS),
+                                         "save_raw": True, "boxes": True}), encoding="utf-8")
+        S.load()
+        check("LA22 ... settings of 5.0.0-rc8 stay, the new ones get their first values",
+              S.SETTINGS == {**S.DEFAULTS, "enabled": True, "model": "nanodet-416", "objects": list(S.KINDS), "boxes": True}
+              and S.SETTINGS["alerts"] == [] and S.SETTINGS["small_motion"] and S.SETTINGS["alert_push"])
+        S._file().write_text(old, encoding="utf-8")
+        S.load()
+
+        # LA23 5.0.0-rc9: alerts by object type
+        AL, F = sys.modules["anycam_ai_alerts"], sys.modules["anycam_feed"]
+        notes, pushes = [], []
+        kept_al = (AL.self_slug, M._ha_api, M._ha_notify, F.phones)
+
+        async def slug():
+            return "abc_camera_discovery"
+
+        async def to_ha(_method, path, body=None):
+            pushes.append((path, body))
+
+        async def note(title, message, nid):
+            notes.append((title, message, nid))
+
+        async def phones():
+            return ["mobile_app_x", "mobile_app_y"]
+        AL.self_slug, M._ha_api, M._ha_notify, F.phones = slug, to_ha, note, phones
+        real_ready, L.ai_ready = L.ai_ready, lambda: True
+        M.CAMERAS["v1"] = {"name": "Porch"}
+        try:
+            S.save({"alerts": ["person", "animal", "sports"]})
+            m = camera("v1")
+            M._MOTION["v1"]["ai_event"] = None
+            L.ai_motion("v1", m, time.monotonic())
+            w, t1 = L._cam("v1")["awake"], time.monotonic()
+            for i in range(14):
+                finds = [["vehicle", .9, .1 + i * .03, .1, .3 + i * .03, .3]]
+                if i > 1:
+                    finds.append(["animal", .9, .4 + i * .02, .4, .5 + i * .02, .6])
+                if i > 6:
+                    finds.append(["person", .9, .9 - i * .03, .6, .95 - i * .03, .95])
+                L.judged("v1", w, t1 + i * .15, finds, L.WHOLE)
+            while AL._TASKS:
+                await asyncio.sleep(0)
+            L._sleep("v1", "test")
+            first, second = pushes[0][1], pushes[2][1]
+            check("LA23 alerts: once per event, on every phone, for the kinds that alert",
+                  [n[0] for n in notes] == ["AnyCam: Animal on Porch", "AnyCam: Animal and person on Porch"]
+                  and [p[0] for p in pushes] == ["services/notify/mobile_app_x", "services/notify/mobile_app_y"] * 2
+                  and first["message"] == "AnyCam is recording." and "alert_once" not in first["data"], str(notes))
+            check("LA23 ... a second kind changes the same notification without a sound",
+                  second["data"]["alert_once"] and second["data"]["tag"] == first["data"]["tag"]
+                  and second["data"]["push"] == {"interruption-level": "passive"} and notes[0][2] == notes[1][2])
+            check("LA23 ... a tap opens Home Assistant's notifications, the button the camera",
+                  first["data"]["clickAction"] == "/app/abc_camera_discovery/notifications"
+                  and first["data"]["actions"][0]["uri"] == "/app/abc_camera_discovery/camera/v1"
+                  and "[Open camera](/app/abc_camera_discovery/camera/v1)" in notes[0][1])
+            check("LA23 ... a kind that is not recorded cannot alert; File AI's names the time",
+                  S.alert_kinds() == ["animal", "person"]
+                  and AL.text("v1", ["person"], "Porch-20261228-180900-part01.mp4")
+                      == ("AnyCam: Person on Porch", "Found in the recording from 6:09 PM."))
+            S.save({"alert_push": False})
+            pushes.clear()
+            AL.alert("v1", ["person"], recorded="Porch-20261228-000500.mp4")
+            while AL._TASKS:
+                await asyncio.sleep(0)
+            check("LA23 ... with the phones off only Home Assistant's notification",
+                  not pushes and notes[-1][1].startswith("Found in the recording from 12:05 AM."), str(notes[-1]))
+        finally:
+            AL.self_slug, M._ha_api, M._ha_notify, F.phones = kept_al
+            L.ai_ready = real_ready
+            M.CAMERAS.pop("v1", None)
+            S.save({"alerts": [], "alert_push": True})
+
         # LA11 under load the AI slows down, and says so only then
         load = dict(L._LOAD)
         try:
@@ -8580,6 +8883,31 @@ async def test_500():
             L._LOAD.clear()
             L._LOAD.update(load)
 
+        # LA19 5.0.0-rc9: files that are gone are not downloaded again without a yes
+        was_on, param = S.SETTINGS["enabled"], S.model_path("nanodet-320").with_suffix(".param")
+        saved, start = param.read_bytes(), S.start_install
+        asked = []
+        try:
+            S.start_install = lambda change: asked.append(change)
+            S.SETTINGS.update(enabled=True, model="nanodet-320")
+            whole = L.ai_state()["missing"]
+            param.unlink()
+            loop = asyncio.create_task(L.ai_loop())
+            await asyncio.sleep(.3)
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+            state, other = L.ai_state(), await L.api_ai(ask({"boxes": False}))
+            check("LA19 missing AI files: the page is told, and nothing is downloaded by itself",
+                  whole is False and state["missing"] and state["missing_mb"] > 0 and not asked and not S.on(), str(state))
+            check("LA19 ... other settings can still be changed", other.status == 200)
+            await L.api_ai(ask({"enabled": True, "model": "nanodet-320", "download": True}))
+            check("LA19 ... the button downloads them", asked == [{"enabled": True, "model": "nanodet-320"}], str(asked))
+        finally:
+            S.start_install = start
+            param.write_bytes(saved)
+            S.SETTINGS["enabled"] = was_on
+            L._WAKEUP = asyncio.Event()
+
         # LA12 the Storage tab and Overwrite know the raw folder
         old_media, cd.MEDIA_DIR = cd.MEDIA_DIR, box
         ST = sys.modules["anycam_storage"]
@@ -8591,7 +8919,7 @@ async def test_500():
         raw = next((f for f in listing["folders"] if f.get("parent") == "porch"), {})
         old = [c[2].relative_to(box).as_posix() for c in D._candidates([box], time.time() + 9999)]
         check("LA12 the raw folder is listed inside its camera's folder, and Overwrite can empty it",
-              raw.get("folder") == "porch/Raw detections" and raw["count"] == 4
+              raw.get("folder") == "porch/Raw detections" and raw["count"] == 3
               and "porch/Raw detections/B-20261228-100000-part01.mp4" in old
               and raw["files"][0]["path"].startswith("porch/Raw detections/"), str((raw, old))[:600])
 

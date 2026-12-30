@@ -1010,39 +1010,80 @@ console.log('\n[R] motion state mirrored from the server');
   await g('syncMotion(true)');
   check('poll: disarmed on another device -> card redrawn', g('_motionEnabled')['ch7'] === false && redrawn.includes('ch7'));
 
-  // 2.6.6 cog menu: live reading and read-only state
+  // 2.6.6 cog menu: live reading and read-only state; 5.0.0-rc9 (C49): marks and sections
   const ids = ['cs-peak', 'cs-peak-mark', 'cs-level', 'cs-level-val', 'cs-cooldown', 'cs-tail',
                'cs-clip', 'cs-path', 'cs-save', 'cs-reset', 'cs-global', 'cs-mode', 'cs-night-note',
-               'cs-zone-peaks', 'cs-zones', 'cs-zones-only-row', 'cs-zones-only'];  // 3.4.0
-  ids.forEach(id => { DOM[id] = el(id); });
+               'cs-zone-peaks', 'cs-zones', 'cs-zones-only-row', 'cs-zones-only',  // 3.4.0
+               'cs-boost', 'cs-cog', 'cs-level-row', 'cs-level-name', 'cs-zones-edit',
+               ...['m', 'z', 'r', 'f'].flatMap(k => ['cs-h-' + k, 'cs-i-' + k])];
+  ids.forEach(id => { DOM[id] = el(id, {setAttribute() {}}); });
+  const marks = [0, 1].map(i => Object.assign(el('mark' + i), {dataset: {cszmark: String(i)}}));
+  const realAll = document.querySelectorAll;
+  document.querySelectorAll = q => (q === '[data-cszmark]' ? marks : []);
   const peak = d => { g('_csPeak(' + JSON.stringify(d) + ')'); return DOM['cs-peak'].textContent; };
+  const KEY = 'Biggest recent movement: records at this mark or higher';
   check('cog: not armed -> asks to arm', peak({armed: false}).startsWith('Arm this camera'));
   check('cog: armed, nothing yet', peak({armed: true, peak_level: null}).startsWith('No movement'));
-  check('cog: reading in slider units, marker placed',
-        peak({armed: true, peak_level: 72}) === 'Biggest recent movement: records at 72 or higher.'
+  check('cog: marker placed in slider units, its number in the hover text',
+        peak({armed: true, peak_level: 72}) === KEY && DOM['cs-peak-mark'].title.includes('records at 72 or higher')
         && DOM['cs-peak-mark'].style.left === ((72 - 1) / 99 * 100) + '%' && DOM['cs-peak-mark'].style.display === '');
-  check('cog: too small for any setting', peak({armed: true, peak_level: 101}).includes('too small'));
+  check('cog: too small for any setting, no marker', peak({armed: true, peak_level: 101}).includes('too small')
+        && DOM['cs-peak-mark'].style.display === 'none');
   // 2.6.7 night boost: the mode line and the missed-switch note
   peak({armed: true, peak_level: 95, night: true, night_boost: 15, night_note: null});
   check('cog: night -> mode line shows +15, highlighted, no note',
-        DOM['cs-mode'].textContent === 'Night mode (IR): sensitivity +15'
+        DOM['cs-mode'].textContent === 'Night mode (IR): +15'
         && DOM['cs-mode'].classList.contains('cs-night') && DOM['cs-night-note'].style.display === 'none');
   check('cog: night reading stays in slider units',
-        DOM['cs-peak'].textContent === 'Biggest recent movement: records at 95 or higher.');
+        DOM['cs-peak-mark'].style.left === ((95 - 1) / 99 * 100) + '%');
   peak({armed: true, peak_level: 60, night: false, night_boost: 15, night_note: 'No switch to night mode (IR) around sunset (19:02).'});
   check('cog: day -> plain mode line, missed-switch note shown',
-        DOM['cs-mode'].textContent === 'Day mode: sensitivity as set'
+        DOM['cs-mode'].textContent === 'Day mode'
         && !DOM['cs-mode'].classList.contains('cs-night')
         && DOM['cs-night-note'].style.display === '' && DOM['cs-night-note'].textContent.startsWith('No switch'));
   peak({armed: false, night: true, night_boost: 15});
   check('cog: not armed -> no mode line', DOM['cs-mode'].textContent === '');
-  g("_csFill({settings:{level:40,cooldown:5,tail:3,clip:'30s',path:'/media/anycam'}, global:true, clip_choices:['30s']})");
+  const fill = extra => g('_csFill(' + JSON.stringify({settings: {level: 40, cooldown: 5, tail: 3, clip: '30s',
+    path: '/media/anycam'}, global: false, clip_choices: ['10s', '30s'], ...extra}) + ')');
+  fill({global: true});
   check('cog: global on -> every control disabled, notice shown',
         ['cs-level', 'cs-cooldown', 'cs-tail', 'cs-clip', 'cs-path', 'cs-save', 'cs-reset'].every(id => DOM[id].disabled)
-        && DOM['cs-global'].style.display === '' && DOM['cs-level-val'].textContent === 40);
-  g("_csFill({settings:{level:40,cooldown:5,tail:3,clip:'30s',path:'/media/anycam'}, global:false, clip_choices:['30s']})");
+        && DOM['cs-global'].style.display === '' && DOM['cs-level-val'].textContent === 40
+        && DOM['cs-cog'].classList.contains('cog-locked'));
+  check('C49 ... the file length says where its value comes from',
+        DOM['cs-clip'].innerHTML.includes('>30s (See App Settings Config Tab)<') && DOM['cs-clip'].innerHTML.includes('>10s<'));
+  fill({});
   check('cog: global off -> controls enabled', ['cs-level', 'cs-save'].every(id => !DOM[id].disabled)
-        && DOM['cs-global'].style.display === 'none');
+        && DOM['cs-global'].style.display === 'none' && !DOM['cs-cog'].classList.contains('cog-locked')
+        && !DOM['cs-clip'].innerHTML.includes('Config Tab'));
+  check('C49 no zones: "Sensitivity" for the whole picture, "Add zones"',
+        DOM['cs-level-name'].textContent === 'Sensitivity' && DOM['cs-level-row'].style.display === ''
+        && DOM['cs-zones-edit'].textContent === 'Add zones' && DOM['cs-zones-only-row'].style.display === 'none');
+  const zones = [{name: 'Gate', points: [], level: 70, closed: true}, {name: 'Step', points: [], level: 0, closed: true}];
+  fill({zones, zones_only: false});
+  check('C49 with zones: the slider is the part outside them',
+        DOM['cs-level-name'].textContent === 'Outside zones' && DOM['cs-level-row'].style.display === ''
+        && DOM['cs-zones-edit'].textContent === 'Edit zones' && DOM['cs-zones-only-row'].style.display === '');
+  peak({armed: true, peak_level: 20, zone_peaks: [{name: 'Gate', level: 62}, {name: null, level: 50}]});
+  check('C49 ... each zone has its own mark, and the slider the one outside the zones',
+        marks[0].style.left === '62%' && marks[0].style.display === '' && marks[1].style.display === 'none'
+        && DOM['cs-peak-mark'].style.left === ((50 - 1) / 99 * 100) + '%'
+        && DOM['cs-zone-peaks'].textContent === KEY && DOM['cs-peak'].textContent === '');
+  DOM['cs-zones-only'].checked = true; g('csZonesOnly()');
+  check('C49 detection in zones only: the overall sensitivity is hidden at once', DOM['cs-level-row'].style.display === 'none');
+  DOM['cs-zones-only'].checked = false; g('csZonesOnly()');
+  check('C49 ... and back when it is unchecked', DOM['cs-level-row'].style.display === '');
+  fill({zones: [{...zones[0], closed: false}], zones_only: true});
+  check('C49 ... an open zone does not count: the slider stays, for the whole picture',
+        DOM['cs-level-row'].style.display === '' && DOM['cs-level-name'].textContent === 'Sensitivity');
+  g('csInfo(null)');
+  check('C49 the explanations start closed', ['m', 'z', 'r', 'f'].every(k => DOM['cs-h-' + k].style.display === 'none'));
+  g("csInfo('z')");
+  check('C49 ... and open one by one', DOM['cs-h-z'].style.display === '' && DOM['cs-h-m'].style.display === 'none');
+  document.querySelectorAll = realAll;
+  check('C49 Defaults also sets the feed lost alert back, and Global Settings opens the Configuration tab',
+        page.includes("body: JSON.stringify({alert: 'global'})") && page.includes("await _openAppPage('config');")
+        && page.includes("'/config/app/' + encodeURIComponent(slug) + '/' + tab"));
 }
 
 // 3.0.0-rc1.4 (B21): the empty page's text while a scan runs
@@ -1691,9 +1732,10 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
 // ── LB. 5.0.0 (C48): the AI window asks before a download ───────────────────
 {
   const box = id => DOM[id] = el(id, {checked: false, options: [], scrollIntoView() {}});
-  const ids = ['ai-btn', 'ai-over-bar', 'ai-modal', 'ai-on', 'ai-model', 'ai-model-note', 'ai-ask', 'ai-ask-text',
+  const ids = ['ai-btn', 'ai-over-bar', 'ai-miss-bar', 'ai-miss-text', 'ai-modal', 'ai-on', 'ai-model', 'ai-model-note', 'ai-ask', 'ai-ask-text',
                'ai-status', 'ai-error', 'ai-objects', 'ai-raw', 'ai-boxes', 'ai-cams',
-               ...['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].map(k => 'ai-obj-' + k)];
+               ...['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].flatMap(k => ['ai-obj-' + k, 'ai-alert-' + k, 'ai-conf-' + k, 'ai-pct-' + k]),
+               'ai-push', 'ai-small'];
   ids.forEach(box);
   DOM['ai-modal'].classList.add = c => DOM['ai-modal'].classList.toggle(c, true);
   DOM['ai-modal'].classList.remove = c => DOM['ai-modal'].classList.toggle(c, false);
@@ -1701,7 +1743,9 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   const part = page.slice(page.indexOf('const AI_OBJECTS = ['), page.indexOf('/* The follow-boxes: from the newest'));
   const sent = [];
   const state = {enabled: false, model: 'nanodet-320', objects: ['animal', 'person', 'vehicle'], save_raw: true,
-    boxes: false, models: [{id: 'nanodet-320', name: 'NanoDet 320', note: 'Fastest.'}, {id: 'yolox-tiny', name: 'YOLOX-Tiny', note: 'Slowest.'}],
+    boxes: false, small_motion: true, alerts: [], alert_push: true,
+    confidence: {person: 35, animal: 20, vehicle: 35, carried: 50, sports: 50, electronics: 50},
+    models: [{id: 'nanodet-320', name: 'NanoDet 320', note: 'Fastest.'}, {id: 'yolox-tiny', name: 'YOLOX-Tiny', note: 'Slowest.'}],
     download: {state: '', done: 0, total: 0}, cameras: [], problem: null, overloaded: false, files_waiting: 0};
   let here = false;
   const reply = (status, d) => ({ok: status === 200, status, json: async () => JSON.parse(JSON.stringify(d))});
@@ -1716,7 +1760,7 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   };
   const g = src => vm.runInThisContext(src);
   g('(function(){ const BASE = "", esc = String, cameras = [], displayName = c => c.name;\n' + part
-    + '\nglobalThis.__ai = {openAi, closeAi, aiSwitch, aiAnswer, aiObjects, ask: () => _aiAsk}; })()');
+    + '\nglobalThis.__ai = {openAi, closeAi, aiSwitch, aiAnswer, aiObjects, aiAgain, aiAlerts, aiConf, ask: () => _aiAsk}; })()');
   const A = globalThis.__ai, settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
   A.openAi(); await settle();
   DOM['ai-on'].checked = true; A.aiSwitch(); await settle();
@@ -1739,6 +1783,25 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
         && DOM['ai-status'].textContent.includes('overloaded'));
   state.overloaded = false; A.openAi(); await settle();
   check('LB3 ... and goes away', DOM['ai-over-bar'].style.display === 'none');
+  Object.assign(state, {missing: true, missing_mb: 23}); A.openAi(); await settle();
+  check('LB5 5.0.0-rc9 missing AI files: a notice with the size, and no download by itself',
+        DOM['ai-miss-bar'].style.display === 'block' && DOM['ai-miss-text'].textContent.includes('23 MB')
+        && DOM['ai-status'].textContent.includes('missing') && !sent.slice(-1)[0].download);
+  A.aiAgain(); await settle();
+  check('LB5 ... its button starts the download', sent.at(-1).download === true && sent.at(-1).model === 'nanodet-320');
+  Object.assign(state, {missing: false, download: {state: '', done: 0, total: 0}}); A.openAi(); await settle();
+  check('LB5 ... and the notice goes away', DOM['ai-miss-bar'].style.display === 'none');
+  // 5.0.0-rc9 (C50): alerts and confidence
+  check('LB6 C50 each type shows its confidence, and no alert at first', DOM['ai-pct-person'].textContent === '35%'
+        && DOM['ai-conf-animal'].value === 20 && !DOM['ai-alert-person'].checked && DOM['ai-alert-sports'].disabled);
+  DOM['ai-alert-person'].checked = true; A.aiAlerts(); await settle();
+  check('LB6 ... its Alert box is stored', JSON.stringify(sent.at(-1)) === '{"alerts":["person"]}' && DOM['ai-alert-person'].checked);
+  DOM['ai-conf-person'].value = '47'; A.aiConf(DOM['ai-conf-person'], false);
+  A.openAi(); await settle();
+  check('LB6 ... a slider keeps its place while it is dragged', DOM['ai-pct-person'].textContent === '47%'
+        && DOM['ai-conf-person'].value === '47' && !('confidence' in sent.at(-1)));
+  A.aiConf(DOM['ai-conf-person'], true); await settle();
+  check('LB6 ... and is stored when let go', JSON.stringify(sent.at(-1)) === '{"confidence":{"person":47}}');
   const n = sent.length;
   ['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].forEach(k => { DOM['ai-obj-' + k].checked = false; });
   A.aiObjects(DOM['ai-obj-person']); await settle();

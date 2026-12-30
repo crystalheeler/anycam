@@ -24,6 +24,7 @@ anycam_mjpeg.py         Live MJPEG cards: one camera connection, pictures over a
 anycam_zones.py         Detection zones: geometry, checks, judging each zone
 anycam_upload.py        Recording upload by SFTP, FTPS or FTP
 anycam_ai.py            The AI: woken by motion, it follows, decides and names recordings
+anycam_ai_alerts.py     Alerts by object type
 anycam_ai_setup.py      The AI's settings and its download (ncnn, NumPy, the models)
 anycam_ai_worker.py     The process a model runs in (NanoDet or YOLOX-Tiny, on ncnn)
 anycam_tracker.py       Follows objects from frame to frame
