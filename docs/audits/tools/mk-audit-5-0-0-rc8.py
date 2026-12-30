@@ -19,7 +19,7 @@ def story():
          Paragraph("Beta audit - %s - C48 - before publishing" % DATE, S_SUB),
          p("Motion detection wakes an AI, and the AI decides what is recorded and how it is named. It is off until "
            "it is turned on in the page's new AI window. CrystalHeeler ordered the build, its features, the object "
-           "categories and the installation on test system A on 29 December 2026.")]
+           "categories and the installation on test system B on 29 December 2026.")]
     s += [h1("How it works"),
           table([["Part", "Behaviour"],
                  ["Waking", "The motion engine wakes the AI and passes on where the movement is. A second, finer look "
@@ -40,7 +40,7 @@ def story():
                  ["Removed", "YOLOv9 and ONNX Runtime, and the files ONNX Runtime left on the device."]],
                 [1.4 * inch, 5.2 * inch])]
     s += [h1("Tried on known recordings"),
-          p("46 recordings of test system A, played in real time as 960 x 480 streams at 7 frames a second through the "
+          p("46 recordings of test system B, played in real time as 960 x 480 streams at 7 frames a second through the "
             "complete detector, recorder and AI, three at once, on a cloud computer. They were picked because "
             "earlier tests missed or mistook many of them, so they are harder than usual. This is not the Raspberry Pi."),
           table([["Sensitivity", "People", "Moving vehicles", "Animals", "False labels", "Raw files"],
@@ -89,7 +89,7 @@ def story():
                  ["tests", "The label checks replaced by checks of the AI."]],
                 W_FILES)]
     s += [h1("Not tested")]
-    s += bullets(["The finished add-on on a Raspberry Pi. Test system A is its first real run; earlier test code with the "
+    s += bullets(["The finished add-on on a Raspberry Pi. Test system B is its first real run; earlier test code with the "
                   "same models ran there.",
                   "More than two cameras with motion at once on a Raspberry Pi 4 with this version. In an earlier test "
                   "six at once overloaded it: frames arrived late and 2 recordings were damaged.",
