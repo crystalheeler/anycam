@@ -29,7 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: The tag must be the version in config.yaml
-        run: grep -qxF "version: \"$GITHUB_REF_NAME\"" config.yaml
+        run: |
+          grep -qxF "version: \"$GITHUB_REF_NAME\"" config.yaml
       # The labels are the ones the Supervisor sets when it builds an add-on.
       - name: Build
         run: |
