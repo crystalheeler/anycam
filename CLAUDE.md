@@ -29,6 +29,9 @@ add-on side, since 4.4.0; the integration itself is in
 `anycam_ai_alerts.py` and `anycam_tracker.py` (the AI in motion detection,
 since 5.0.0), `anycam_boxes.py` (the box file beside each recording, since
 5.0.0-rc10), `anycam_ignore.py` (what the user chose to ignore, since 5.0.0),
+`anycam_link.py` (measures the connection to each camera and answers the page that measures its
+own, since 5.0.0-rc16),
+`anycam_ptz.py` (cameras that turn, since 5.0.0-rc16),
 `anycam_host.py` (the link between them). A new file must be
 added to `anycam_modules.py` and to the Dockerfile's COPY lines; the release
 gate checks both. Package with `python package_release.py`.

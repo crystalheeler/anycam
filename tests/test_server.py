@@ -8096,41 +8096,14 @@ async def test_470():
         def streams(a_main, a_card, ida="p1"):
             return {"sA_main": {"producers": [{"id": ida, "bytes_recv": a_main}]},
                     "sA_card": {"producers": [{"id": "p2", "bytes_recv": a_card}]}}
-        t = 1000.0
-        F.feed_step(streams(100, 50), t)
-        for i in range(1, 13):
-            F.feed_step(streams(100 + i * 1000, 50 + i * 500), t + i)
-        check("KA1 C39 video arriving on both streams every second: green",
-              F.feed_light("camA", t + 12)["state"] == "green", str(F.feed_light("camA", t + 12)))
-        check("KA1 ... a camera go2rtc does not hold: grey, with the reason",
-              F.feed_light("camB", t + 12)["state"] == "grey"
-              and "does not watch" in F.feed_light("camB", t + 12)["why"])
-        # a 4 s gap, then video again: yellow for 10 minutes
-        F.feed_step(streams(20000, 9000), t + 13)
-        for i in range(14, 17):
-            F.feed_step(streams(20000, 9000 + i), t + i)
-        F.feed_step(streams(30000, 9100), t + 17)
-        lt = F.feed_light("camA", t + 17)
-        check("KA2 C39 a 4 s gap on one stream: yellow, and the reason names the gap",
-              lt["state"] == "yellow" and "gap" in lt["why"] and "4 s" in lt["why"], str(lt))
-        for i in range(18, 619):
-            F.feed_step(streams(30000 + i * 100, 9100 + i * 100), t + i)
-        check("KA2 ... green again 10 minutes later",
-              F.feed_light("camA", t + 618)["state"] == "green", str(F.feed_light("camA", t + 618)))
-        # go2rtc dialed again: new producer id and the counter restarts
-        t2 = t + 620
+        t2 = 1620.0
         F.feed_step(streams(500, 9300, ida="p9"), t2)
-        lt = F.feed_light("camA", t2)
-        check("KA3 C39 a reconnect (a new producer) makes it yellow", lt["state"] == "yellow"
-              and "reconnect" in lt["why"], str(lt))
-        # no video on either stream for 6 s: red, down since the last video
         F.feed_step(streams(900, 9400, ida="p9"), t2 + 1)
         for i in range(2, 8):
             F.feed_step(streams(900, 9400, ida="p9"), t2 + i)
-        lt = F.feed_light("camA", t2 + 7)
         st = F._FEED["camA"]
-        check("KA4 C39 no new video on any stream for 5 s or more: red, down since the last video",
-              lt["state"] == "red" and st["down_since"] == t2 + 1 and "No video for 6 s" in lt["why"], f"{lt} {st['down_since']}")
+        check("KA4 no new video on any stream for 5 s or more: down since the last video",
+              st["down_since"] == t2 + 1, str(st["down_since"]))
 
         # C40 alerts
         sent, events = [], []
@@ -8178,7 +8151,7 @@ async def test_470():
               [p for p, _ in sent][:1] == ["persistent:anycam_feed_camA"] and "back" in sent[0][1]["title"]
               and "20 s" in sent[0][1]["message"] and events == [("camA", "feed_restored", {"seconds": 20})],
               f"{sent[:1]} {events}")
-        check("KA7 ... and the light is no longer red", F.feed_light("camA", t2 + 21)["state"] != "red")
+        check("KA7 ... and it is no longer down", F._FEED["camA"]["down_since"] is None)
 
         # the cog menu's choice, saved and read back
         F._ALERTS.clear(); F._ALERTS_LOADED["done"] = False
@@ -8254,8 +8227,9 @@ async def test_470():
         # the page and the files
         page = (REPO / "page_script.py").read_text(encoding="utf-8")
         html = (REPO / "anycam_page.py").read_text(encoding="utf-8")
-        check("KA11 C39 the card's picture carries the light, and Enhanced View has its own",
-              "feedHTML(cam) + feedLightHTML(cam)" in page and 'id="focus-feed-light"' in html
+        check("KA11 5.0.0-rc16: the card's dot is the light, its picture has the strip, and Enhanced View has its own",
+              "feedHTML(cam) + feedStripHTML(cam)" in page and "+ statusDotHTML(cam)" in page
+              and '>Connection stability</span>\n  <span id="focus-feed-light" data-conn' in html and 'id="focus-feed-light"' in html
               and "setInterval(syncFeed, FEED_POLL_MS)" in page)
         check("KA11 ... C41 Enhanced View's text is \"Detected Keyframe Interval: \"",
               "'Detected Keyframe Interval: ' + text" in page and 'id="focus-kf"' in html)
@@ -9394,6 +9368,254 @@ async def test_500():
           sorted(g[:2] for g in got) == [["animal", .5], ["person", .9]] and got[0][2:] == [0, 0, .5, 1], str(got))
 
 
+async def test_500_ptz():
+    """5.0.0-rc16: a camera that turns."""
+    print("\n[PT] 5.0.0-rc16 cameras that turn")
+    import random
+    from PIL import Image, ImageFilter
+    from aiohttp import web as w
+    from aiohttp.test_utils import TestClient, TestServer
+    P, I, L, M, S, Z = (sys.modules[m] for m in ("anycam_ptz", "anycam_ignore", "anycam_ai", "anycam_motion",
+                                                 "anycam_ai_setup", "anycam_zones"))
+    box = SCRATCH / "ptz"
+    box.mkdir()
+    keep = {k: getattr(cd, k) for k in ("DATA_DIR", "MOTION_FILE", "MEDIA_DIR", "CAMS_FILE")}
+    cams, mot, begun, events = dict(cd.CAMERAS), dict(M._MOTION), [], []
+    was = L.ha_event, M._motion_begin, dict(S.SETTINGS), dict(I.IGNORED), dict(Z.ZONES), L.ai_ready, P._throttle_wait_if_needed
+    for k, v in (("DATA_DIR", box), ("MOTION_FILE", box / "motion.json"), ("MEDIA_DIR", box / "media"),
+                 ("CAMS_FILE", box / "cameras.json")):
+        setattr(cd, k, v)
+        if hasattr(M, k):
+            keep[f"M.{k}"] = getattr(M, k)
+            setattr(M, k, v)
+    rnd = random.Random(7)
+    wide = Image.frombytes("L", (90, 30), bytes(rnd.randrange(30, 220) for _ in range(2700))).resize(
+        (2880, 480), Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(3))
+    view = lambda x: wide.crop((int(x), 0, int(x) + 960, 480))
+    clients = []
+    try:
+        cd.CAMERAS.clear()
+        for cid in ("p1", "p2"):
+            cd.CAMERAS[cid] = {"id": cid, "ip": "127.0.0.1", "port": 80, "name": cid, "status": "ready",
+                               "credentials": None, "stream_url": "rtsp://127.0.0.1:1/x"}
+        # the picture
+        P.set_on("p1", True)
+
+        def film(cid, spots, gap=.15, t=1000.0):
+            out = []
+            for x in spots:
+                P.picture(cid, t, view(x))
+                out.append(P.turning(cid, t))
+                t += gap
+            return out
+        check("PT1 a camera that holds still does not turn", not any(film("p1", [500] * 20)))
+        walker = view(500).copy()
+        P._STATE.pop("p1", None)
+        for n in range(20):
+            now = walker.copy()
+            now.paste(250, (100 + n * 25, 200, 160 + n * 25, 400))
+            P.picture("p1", 1000 + n * .15, now)
+        check("PT1 ... nor when somebody walks through its picture", not P.turning("p1", 1003.0) and P.turns("p1") == 0)
+        P._STATE.pop("p1", None)
+        got = film("p1", [500] * 8 + [500 + 40 * n for n in range(1, 11)] + [900] * 14)
+        check("PT2 a turn is seen in the picture at once, and ends about a second after it",
+              not any(got[:8]) and all(got[9:18]) and not got[-1] and P.turns("p1") == 1
+              and 0.9 <= .15 * (sum(got) - 10) <= 1.8, str(got))
+        P._STATE.pop("p1", None)
+        got = film("p1", [500] * 8 + [500 + 4 * n for n in range(1, 21)])
+        check("PT2 ... a slow one too", any(got[8:]) and not any(got[:8]), str(got))
+
+        # what the camera reports
+        P._STATE.pop("p1", None)
+        P.said("p1", 10.0, (.5, .1, 0.0), None, "ONVIF")
+        P.said("p1", 10.3, (.5004, .1, 0.0), None, "ONVIF")
+        check("PT3 the same position, but for its rounding: no turn", not P.turning("p1", 10.3))
+        P.said("p1", 10.6, (.52, .1, 0.0), "IDLE", "ONVIF")
+        check("PT3 another position is a turn, whatever the camera says about it",
+              P.turning("p1", 10.6) and P.turning("p1", 11.5) and not P.turning("p1", 11.7))
+        for n in range(30):
+            P.said("p1", 20 + n / 3, (.52, .1, 0.0), "MOVING", "ONVIF")
+        check("PT4 a camera that says it moves and never stops saying so is not believed for long",
+              P._state("p1")["doubt"] and not P.turning("p1", 31.0))
+        got = P.read_onvif_status('<a xmlns:t="u"><t:PTZStatus><t:Position><t:PanTilt x="0.25" y="-1"/><t:Zoom x="0"/>'
+                                  '</t:Position><t:MoveStatus><t:PanTilt>MOVING</t:PanTilt><t:Zoom>IDLE</t:Zoom>'
+                                  '</t:MoveStatus></t:PTZStatus></a>')
+        check("PT5 ONVIF's answer is read", got == ((.25, -1.0, 0.0), "MOVING"), str(got))
+        got = P.read_isapi_status('<PTZStatus xmlns="u"><AbsoluteHigh><elevation>-20</elevation><azimuth>1810</azimuth>'
+                                  '<absoluteZoom>10</absoluteZoom></AbsoluteHigh></PTZStatus>')
+        check("PT5 ... and ISAPI's", got == ((1810.0, -20.0, 10.0), None), str(got))
+
+        # a made-up camera: a login by HTTP digest, and over ISAPI only for the second one
+        SOAP = '<s:Envelope xmlns:s="e"><s:Body>%s</s:Body></s:Envelope>'
+        seen, refuse = [], [False]
+
+        async def device(request):
+            body = await request.text()
+            if "GetServices" in body:
+                return w.Response(text=SOAP % ('<Service xmlns="d"><Namespace>http://www.onvif.org/ver20/ptz/wsdl</Namespace>'
+                                  '<XAddr>http://somewhere.else/onvif/turn</XAddr><Capabilities><c:Capabilities xmlns:c="p" '
+                                  'MoveStatus="true" StatusPosition="true"/></Capabilities></Service>'))
+            auth = request.headers.get("Authorization", "")
+            seen.append((request.path, auth.split(" ")[0]))
+            if refuse[0] or not auth.startswith("Digest "):
+                return w.Response(status=401, headers={"WWW-Authenticate": 'Digest qop="auth", realm="cam", nonce="abc"'})
+            if "GetProfiles" in body:
+                return w.Response(text=SOAP % '<m:Profiles xmlns:m="m" token="one"/><m:Profiles xmlns:m="m" token="two">'
+                                  '<m:PTZConfiguration/></m:Profiles>')
+            return w.Response(text=SOAP % ('<PTZStatus><Position><PanTilt x="0.1" y="0.2"/></Position></PTZStatus>'
+                                           if ">two<" in body else ""))
+
+        async def isapi(request):
+            if not request.headers.get("Authorization", "").startswith("Digest "):
+                return w.Response(status=401, headers={"WWW-Authenticate": 'Digest qop="auth", realm="cam", nonce="abc"'})
+            return w.Response(text="<PTZStatus><azimuth>10</azimuth><elevation>5</elevation></PTZStatus>")
+        fake = w.Application()
+        fake.router.add_post("/onvif/{x}", device)
+        fake.router.add_get("/ISAPI/PTZCtrl/channels/1/status", isapi)
+        server = TestServer(fake)
+        await server.start_server()
+        clients.append(server)
+        camera = {"ip": f"127.0.0.1:{server.port}", "port": 80, "manufacturer": "",
+                  "xaddrs": f"http://127.0.0.1:{server.port}/onvif/device_service"}
+
+        async def ask(cam, login=("user", "made-up")):
+            asker = P.Camera(cam, login)
+            try:
+                return await asker.connect(), await asker.where(), asker.path
+            except P.Refused as ex:
+                return "refused", str(ex), asker.path
+            finally:
+                await asker.close()
+        got = await ask(camera)
+        check("PT6 the camera is asked over ONVIF, with a login by challenge, at its own address only",
+              got == ("ONVIF", ((.1, .2), None), "/onvif/turn"), str(got))
+        refuse[0] = True
+        seen.clear()
+        got = await ask(camera)
+        check("PT7 a refused login is not repeated",
+              got[0] == "refused" and sum(a == "Digest" for _p, a in seen) <= 2, f"{got} {seen}")
+        got = await ask({**camera, "manufacturer": "Hikvision"})
+        check("PT7 ... a Hikvision is then asked over ISAPI", got[:2] == ("ISAPI", ((10.0, 5.0), None)), str(got))
+        cd.CAMERAS["p2"].update(camera, onvif_scopes="onvif://www.onvif.org/type/ptz")
+
+        async def no_wait(*_a):
+            return None
+        P._throttle_wait_if_needed = no_wait
+        P._LEARN_AT.clear()
+        await P.ptz_step()
+        check("PT8 what a camera can report is asked without a login, and kept with the camera",
+              cd.CAMERAS["p2"].get("ptz") == {"move": True, "position": True} and "p2" not in P._ASKING
+              and "ptz" not in cd.CAMERAS["p1"], str(cd.CAMERAS["p2"].get("ptz")))
+
+        # the switch
+        app = cd.make_app()
+        app.on_startup.clear()
+        app.on_shutdown.clear()
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        clients.append(client)
+        gate = {"name": "Gate", "points": [[0, 0], [.5, 0], [.5, .5], [0, .5]], "level": 60, "closed": True}
+        Z.set_zones("p2", {"zones": [gate], "zones_only": True})
+        flag = [.1, .1, .2, .4]
+        I.set_items("p2", [{"kind": "person", "box": flag}])
+        before = L.watched_cells("p2") is not None and I.left("p2", [["person", .9, *flag]]) == []
+        r = await (await client.get("/api/cameras/p2/ptz")).json()
+        check("PT9 the switch is off at first", r["on"] is False and r["can"]["position"] and "can report" in r["note"], str(r))
+        r = await client.post("/api/cameras/p2/ptz", json={"on": "yes"})
+        check("PT9 ... nonsense is refused", r.status == 400 and not P.is_on("p2"))
+        r = await (await client.post("/api/cameras/p2/ptz", json={"on": True})).json()
+        saved = json.loads((box / "motion.json").read_text(encoding="utf-8"))
+        check("PT10 on: zones and Ignore are not used, and are kept", before and r["on"] and L.watched_cells("p2") is None
+              and I.left("p2", [["person", .9, *flag]]) and saved["turns"] == ["p1", "p2"] and saved["zones"]["p2"]["zones"]
+              and saved["ignored"]["p2"], str(saved))
+        entry = M._settings_entry("p2", cd.CAMERAS["p2"])
+        P.set_on("p2", False)
+        check("PT10 ... off: they count again", L.watched_cells("p2") is not None and not I.left("p2", [["person", .9, *flag]]))
+        M._motion_load()
+        check("PT11 a restart keeps it", P.is_on("p2"))
+        P.set_on("p2", False)
+        await M._restore_apply("p2", {**entry, "armed": False})
+        check("PT11 ... and so does a copy of the settings", P.is_on("p2"))
+        P.set_on("p2", False)
+
+        # the AI and the motion engine
+        L.ha_event = lambda cid, kind, data: events.append(kind)
+        M._motion_begin = lambda cid, by_ai=False: begun.append(cid) or M._MOTION[cid].update(recording=True)
+        L.ai_ready = lambda: True
+        S.SETTINGS.update(enabled=True, objects=["person"], save_raw=True, small_motion=False)
+        real, clock, there_is = time.monotonic, [5000.0], S.on
+        S.on = lambda: True
+        L.time.monotonic = lambda: clock[0]
+        body = lambda x: view(x).tobytes() + bytes([128]) * (L.FRAME_BYTES - 960 * 480)
+
+        def frames(cid, spots):
+            for x in spots:
+                clock[0] += .1
+                L.ai_frame(cid, body(x))
+
+        def fresh(cid):
+            begun.clear(), events.clear()
+            L._CAMS.pop(cid, None), P._STATE.pop(cid, None)
+            M._MOTION[cid] = {**M._motion_state(cid), "enabled": True, "recording": False, "ai_event": None, "ai_begun": 0.0}
+            return M._MOTION[cid]
+        try:
+            ms = fresh("p1")
+            frames("p1", [500] * 15)
+            L.ai_motion("p1", ms, clock[0])
+            check("PT12 movement does not begin a recording at once: it may be a turn", L.ai_awake("p1") and not begun)
+            frames("p1", [540, 580, 620, 660, 700])
+            check("PT12 ... it was one: nothing is recorded, and all from before is forgotten",
+                  not begun and not L.ai_awake("p1") and not L._cam("p1")["ring"] and P.turning("p1", clock[0]))
+            thumb = lambda v: (bytes([v]) * 3072, float(v), 1.0)
+            for n in range(6):
+                M._motion_feed("p1", thumb(40 * n), clock[0], stream_t=n / 4)
+            check("PT13 the motion engine rests during a turn", not begun and not ms["refs"])
+            frames("p1", [700] * 25)
+            check("PT13 ... afterward the AI has pictures again, only of the new view",
+                  not P.turning("p1", clock[0]) and L._cam("p1")["ring"] and clock[0] - L._cam("p1")["ring"][0][0] < 2)
+            ms = fresh("p1")
+            frames("p1", [500] * 15)
+            L.ai_motion("p1", ms, clock[0])
+            a, there = L._cam("p1")["awake"], [["person", .9, .4, .3, .5, .8]]
+            a["scene"].changed = lambda *_a: True
+            L.judged("p1", a, clock[0], there, L.WHOLE)
+            early = list(events)
+            frames("p1", [500] * 6)
+            L.judged("p1", a, clock[0], [], L.WHOLE)
+            check("PT14 what is recognized counts half a second later, also when it is gone by then",
+                  early == [] and "object_detected" in events and begun, f"{early} {events}")
+            ms["ai_event"]["seen"] = ms["ai_event"]["seen"] or [(0, "person")]
+            frames("p1", [550, 600, 650, 700])
+            ms["last_motion"] = 0
+            ticks, M._motion_tick = M._motion_tick, lambda *_a: None
+            M._motion_feed("p1", thumb(9), clock[0], stream_t=9.0)
+            goes, clock[0] = ms["last_motion"], clock[0] + .1
+            P._STATE["p1"]["turn"]["from"] -= P.KEEP_S
+            ms["last_motion"] = 0
+            M._motion_feed("p1", thumb(9), clock[0], stream_t=9.25)
+            M._motion_tick = ticks
+            check("PT15 its recording goes on through the turn, but not without end", goes and not ms["last_motion"])
+            ms = fresh("p2")
+            frames("p2", [500] * 15)
+            L.ai_motion("p2", ms, clock[0])
+            check("PT16 a camera without the switch: as before", bool(begun) and P.turns("p2") == 0)
+        finally:
+            L.time.monotonic, S.on = real, there_is
+        check("PT17 a turn in a file is seen", P.jumped(view(500), view(900)) and not P.jumped(view(500), view(500)))
+    finally:
+        for c in reversed(clients):
+            await c.close()
+        for cid in ("p1", "p2"):
+            P.set_on(cid, False)
+            L._CAMS.pop(cid, None)
+        L.ha_event, M._motion_begin, L.ai_ready, P._throttle_wait_if_needed = was[0], was[1], was[5], was[6]
+        for store, old in ((S.SETTINGS, was[2]), (I.IGNORED, was[3]), (Z.ZONES, was[4]), (cd.CAMERAS, cams), (M._MOTION, mot)):
+            store.clear()
+            store.update(old)
+        for k, v in keep.items():
+            setattr(M if k.startswith("M.") else cd, k.removeprefix("M."), v)
+
+
 async def test_500_ignore():
     """5.0.0 (C52): what the user chose to ignore."""
     print("\n[IG] 5.0.0 Ignore")
@@ -10186,6 +10408,236 @@ async def test_rec_feed():
         M._MOTION.clear()
 
 
+async def test_link():
+    from aiohttp.test_utils import TestServer, TestClient
+    print("\n[LK] 5.0.0-rc16 C53: the connection light and the strip")
+    L, F, G, M = (sys.modules[n] for n in ("anycam_link", "anycam_feed", "anycam_go2rtc", "anycam_motion"))
+    saved = dict(cd.CAMERAS), dict(G._PRELOADS), dict(M._MOTION), L._connect
+    ip, t = "10.0.0.7", 5000.0
+
+    def pings(times, start=t):
+        """One ping every 2 s; each time in ms, or None for no answer."""
+        L._HOSTS.clear(); L._SENT.clear()
+        for i, ms in enumerate(times):
+            at = start + 2 * i
+            n = L.ping_sent(ip, at)
+            if ms is not None:
+                L.ping_answered(ip, n, at + ms / 1000)
+        return L.link(ip, start + 2 * len(times) + .5)
+    try:
+        q = L.echo_request(77, 5)
+        reply = bytes([0x45]) + bytes(19) + b"\0" + q[1:]
+        check("LK1 the ping is a valid echo request, and only its answer is read",
+              L._checksum(q) == 0 and L.echo_reply(reply) == (77, 5)
+              and L.echo_reply(bytes([0x45]) + bytes(19) + q) is None and L.echo_reply(b"x") is None)
+        got = pings([3, 3, 3, 5, 3])
+        check("LK2 AnyCam to the camera: the typical time of the last 10 s, nothing lost",
+              got["ms"] == 3 and got["lost"] == got["silent"] == 0, str(got))
+        check("LK2 ... one slow answer does not change it", pings([3, 400, 3, 3, 3])["ms"] == 3)
+        got = pings([3, 3, None, 3, 3])
+        check("LK3 a lost answer is counted", got["lost"] == 1 and got["silent"] == 0, str(got))
+        check("LK3 ... for 10 s", pings([3, None, 3, 3, 3, 3, 3, 3])["lost"] == 0)
+        check("LK3 ... one that took over 2 s counts as lost too", pings([3, 2500, 3, 3, 3])["lost"] == 1)
+        check("LK4 no answer for 5 s: silent", pings([3, 3, None, None, None])["silent"] == 8, str(pings([3, 3, None, None, None])))
+        check("LK4 ... nothing measured yet: empty", L.link("10.9.9.9") == {})
+
+        # the page's part: every number comes straight back
+        app = web.Application(); L.add_link_routes(app)
+        async with TestClient(TestServer(app)) as c:
+            ws = await c.ws_connect("/api/link")
+            await ws.send_str("17")
+            back = await ws.receive_str(timeout=3)
+            await ws.send_str("x" * 40)
+            end = await ws.receive(timeout=3)
+            check("LK11 a number comes straight back; anything longer ends it", back == "17" and end.type.name in ("CLOSE", "CLOSED"),
+                  f"{back} {end}")
+
+        # a camera that never answers a ping
+        cd.CAMERAS.clear()
+        cd.CAMERAS["l1"] = {"id": "l1", "name": "Porch", "ip": ip, "status": "ready", "stream_url": f"rtsp://{ip}:8554/a"}
+        cd.CAMERAS["l2"] = {"id": "l2", "name": "Yard", "ip": ip, "status": "ready"}
+        cd.CAMERAS["l3"] = {"id": "l3", "name": "New", "ip": "10.0.0.8", "status": "needs_credentials"}
+        check("LK5 one ping for the cameras of one address, none before a camera is set up",
+              list(L.addresses()) == [ip] and L._port(cd.CAMERAS["l1"]) == 8554)
+
+        class Sock:
+            sent = []
+            def sendto(self, data, addr): self.sent.append(addr)
+        tries = []
+        async def connect(host, camera): tries.append(host); L._HOSTS[host]["tries"].append(20.0)
+        L._connect = connect
+        L._HOSTS.clear(); L._SENT.clear()
+        for i in range(31):
+            L._pass(Sock(), t + 2 * i)
+            for e in L._HOSTS[ip]["pings"]: e[0] = min(e[0], t + 2 * i)
+            L._HOSTS[ip]["since"] = t
+            L._HOSTS[ip]["sent"] = min(L._HOSTS[ip]["sent"], t + 2 * i)
+            await asyncio.sleep(0)
+        got = L.link(ip, t + 61)
+        check("LK5 ... no answer to pings for 10 s: a timed connection every 30 s, pings as rarely",
+              len(tries) == 2 and len(Sock.sent) <= 8 and got["ms"] == 20 and not got["silent"],
+              f"{tries} {len(Sock.sent)} {got}")
+        L._HOSTS[ip]["tries"].append(None)
+        check("LK5 ... and silent when that gets no answer", L.link(ip, t + 62)["silent"] >= 5)
+
+        # real sound against a silent track, as ffmpeg writes them (sizes measured 2026-12-30)
+        def aac(size):
+            pes = b"\0\0\1\xc0\0\0\x80\x80\x05" + bytes(5)
+            adts = bytes([0xFF, 0xF1, 0x6C, 0x40 | size >> 11, size >> 3 & 0xFF, (size & 7) << 5 | 0x1F, 0xFC])
+            pid = M.TS_VIDEO_PID + 1
+            return (bytes([0x47, 0x40 | pid >> 8, pid & 0xFF, 0x10]) + pes + adts).ljust(188, b"\xff")
+
+        def sounds(sizes):
+            buf = M._TsBuffer()
+            for i, size in enumerate(sizes): buf.feed(aac(size), i)
+            return buf.sounds >= M.SOUND_FRAMES
+        check("LK10 a silent track is not real sound, now and then a larger frame included; quiet sound is",
+              not sounds([28] + [11] * 40) and not sounds(([11] * 9 + [28]) * 5) and not sounds([400] * 3 + [11] * 9)
+              and sounds([571] + [410] * 9), str(sounds([571] + [410] * 9)))
+
+        # the recording stream, and the strip
+        F._FEED.clear(); G._PRELOADS.clear(); M._MOTION.clear()
+        G._PRELOADS["s1"] = "l1"
+        ms = M._motion_state("l1"); ms.update(enabled=True, buf_task=object(), buffer_live=True)
+        n = [0]
+        def step(at, video=True):
+            n[0] += 1000 * video
+            F.feed_step({"s1": {"producers": [{"id": "p", "bytes_recv": n[0]}]}}, at)
+            return (F.feed_strip("l1", at) or {}).get("text", "")
+        noon = time.mktime((2026, 12, 30, 15, 21, 0, 0, 0, -1))
+        check("LK6 everything runs: no strip", [step(noon + i) for i in range(5)] == [""] * 5)
+        ms["buffer_live"] = False
+        seen = [step(noon + 5 + i) for i in range(70)]
+        check("LK6 the recording stream stops: the strip after a minute, with the time",
+              seen[58] == "" and seen[61] == "Full-quality stream stuck since 3:21 PM", f"{seen[58]} {seen[61]}")
+        check("LK6 ... it says what that affects",
+              "seconds before the movement" in F.feed_strip("l1", noon + 74)["why"])
+        ms["buffer_live"] = True
+        check("LK6 ... and goes by itself", step(noon + 75) == "")
+        ms["sound"] = "off"
+        check("LK7 the sound is missing on a camera that never had real sound: no strip", step(noon + 76) == "")
+        M.REAL_SOUND.add("l1")
+        check("LK7 ... on one that had: the strip has its own text",
+              step(noon + 76) == "No sound from the camera since 3:22 PM", step(noon + 76))
+        ms["sound"] = None
+        check("LK7 ... and goes when it is back", step(noon + 77) == "")
+        seen = [step(noon + 78 + i, video=False) for i in range(65)]
+        check("LK8 no video at all: the strip after a minute", seen[-1] == "No video since 3:22 PM", seen[-1])
+        check("LK8 ... the feed lost alert's clock starts at the last video, as before",
+              F._FEED["l1"]["down_since"] == noon + 77)
+        r = json.loads((await F.api_feed_all(make_mocked_request("GET", "/api/feed"))).body)
+        check("LK9 the page gets AnyCam's part of the connection and the strip", set(r["l1"]) == {"link", "strip"}, str(r["l1"]))
+    finally:
+        cd.CAMERAS.clear(); cd.CAMERAS.update(saved[0])
+        G._PRELOADS.clear(); G._PRELOADS.update(saved[1])
+        M._MOTION.clear(); M._MOTION.update(saved[2])
+        M.REAL_SOUND.discard("l1")
+        L._connect = saved[3]
+        F._FEED.clear(); L._HOSTS.clear(); L._SENT.clear()
+
+
+async def test_no_sound():
+    print("\n[NS] a camera that announces sound but sends none")
+    M = sys.modules["anycam_motion"]
+    names = ("SOUND_CHECK_S", "SOUND_WAIT_S", "_go2rtc_relay", "_go2rtc_relay_result", "_buffer_retry_wait")
+    old = {k: getattr(M, k) for k in names}
+    exec_real, wait_real = asyncio.create_subprocess_exec, asyncio.wait_for
+    copy, direct = "rtsp://127.0.0.1:28554/ns", "rtsp://10.0.0.9/x"
+    sends, starts, waits = {}, [], []     # sends: what each address delivers: "all", "video" or ""
+    child = ("import sys,time\nd=bytes.fromhex(sys.argv[1])\n"
+             "while True:\n    sys.stdout.buffer.write(d); sys.stdout.buffer.flush(); time.sleep(0.05)")
+
+    async def fake_exec(*cmd, **kw):
+        src, look = cmd[cmd.index("-i") + 1], "s16le" in cmd
+        sound = look or "0:a:0?" in cmd
+        starts.append((src, "look" if look else "sound" if sound else "no sound"))
+        data = b"" if not sends[src] or (sound and sends[src] != "all") else (
+            ts_pkt(0) + ts_pkt(M.TS_PMT_PID) + ts_pkt(M.TS_VIDEO_PID, key=True))
+        return await exec_real(sys.executable, "-c", child, data.hex(), **kw)
+
+    async def short_wait(what, timeout=None):
+        return await wait_real(what, 0.6 if timeout == 30 else timeout)
+
+    async def relay(cid, url):
+        return copy
+
+    async def retry_wait(ms, delay):
+        waits.append(delay)
+        await asyncio.sleep(0.05)
+
+    async def until(what, seconds=10.0):
+        end = time.monotonic() + seconds
+        while not what() and time.monotonic() < end:
+            await asyncio.sleep(0.02)
+        return what()
+
+    async def run(at_copy, at_camera):
+        sends.update({copy: at_copy, direct: at_camera})
+        starts.clear(); waits.clear(); CAP.lines.clear()
+        M._MOTION.clear()
+        ms = M._motion_state("ns")
+        ms["enabled"] = True
+        return ms, asyncio.create_task(M._motion_buffer("ns", direct))
+
+    async def end(task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    try:
+        cd.CAMERAS["ns"] = {"id": "ns", "name": "Porch", "ip": "10.0.0.9"}
+        M.SOUND_CHECK_S, M.SOUND_WAIT_S = 60, 0.6
+        M._go2rtc_relay, M._buffer_retry_wait = relay, retry_wait
+        M._go2rtc_relay_result = lambda *a: None
+        asyncio.create_subprocess_exec, asyncio.wait_for = fake_exec, short_wait
+
+        ms, task = await run("all", "all")
+        await until(lambda: ms.get("buffer_live"))
+        await asyncio.sleep(1.0)
+        check("NS1 a camera with sound: go2rtc's copy with sound, one start, no look for sound",
+              ms.get("buffer_live") and starts == [(copy, "sound")] and not ms.get("sound"), f"{starts}")
+        await end(task)
+
+        ms, task = await run("video", "video")
+        ok = await until(lambda: ms.get("buffer_live"))
+        check("NS2 sound announced, none sent: the second start goes on without it, from the camera, at once",
+              ok and starts == [(copy, "sound"), (direct, "no sound")] and waits == [], f"{starts} {waits}")
+        check("NS2 ... and the log says so once",
+              sum("going on without sound" in l for l in CAP.lines) == 1)
+        await end(task)
+
+        M.SOUND_CHECK_S = 0.5
+        ms, task = await run("video", "video")
+        await until(lambda: ms.get("buffer_live"))
+        ms["recording"] = True
+        sends[direct] = "all"
+        await until(lambda: (direct, "look") in starts)
+        await asyncio.sleep(1.0)
+        check("NS3 the sound is back during a recording: nothing is interrupted",
+              ms["sound"] == "off" and ms.get("buffer_live"), f"{starts}")
+        ms["recording"] = False
+        ok = await until(lambda: ms.get("sound") == "direct" and ms.get("buffer_live"))
+        check("NS3 ... after it, with sound straight from the camera while go2rtc's copy has none",
+              ok and (direct, "sound") in starts, f"{starts}")
+        sends[copy] = "all"
+        ok = await until(lambda: ms.get("sound") is None and ms.get("buffer_live"))
+        check("NS4 go2rtc's copy has sound again: read as usual", ok and starts[-1] == (copy, "sound"), f"{starts}")
+        await end(task)
+
+        M.SOUND_CHECK_S = 60
+        ms, task = await run("", "")
+        await until(lambda: len(starts) >= 4)
+        check("NS5 no video either: back to the usual start and the usual waits",
+              starts[:3] == [(copy, "sound"), (direct, "no sound"), (copy, "sound")] and waits[:1] == [10.0],
+              f"{starts} {waits}")
+        await end(task)
+    finally:
+        asyncio.create_subprocess_exec, asyncio.wait_for = exec_real, wait_real
+        for k, v in old.items():
+            setattr(M, k, v)
+        cd.CAMERAS.pop("ns", None)
+        M._MOTION.clear()
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -10261,10 +10713,13 @@ async def main():
     await test_447()
     await test_462()
     await test_470()
+    await test_500_ptz()
     await test_500()
     await test_500_ignore()
     await test_500_rc2()
     await test_rec_feed()
+    await test_no_sound()
+    await test_link()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 

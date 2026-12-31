@@ -97,6 +97,7 @@ globalThis.document = {
   hidden: false,
   getElementById: id => DOM[id] || null,
   querySelector: () => null,
+  querySelectorAll: () => [],
   createElement: tag => (registry[tag] ? new registry[tag]() : el(tag)),
   addEventListener() {},
 };
@@ -127,7 +128,7 @@ Object.assign(globalThis, {
                              calls.poll.push(id); return Promise.resolve(); },
   displayName: c => c.name,
   // 4.7.0 (C39, C41): the feed light and the keyframe reading live outside the block
-  _kfStart: () => {}, _kfShow: () => {}, _feedFocusPaint: () => {},
+  _kfStart: () => {}, _kfShow: () => {}, connFocusShow: () => {},
   _zoneBusy: () => false, _focusTimer: 0,        // 4.7.2 (B117): in the focus block
   _focusLeaveStop: () => {},                     // 4.7.4 (B118): in the focus block
   _focusKeep: id => calls.keep.push(id),         // 5.0.0-rc2: in the focus block
@@ -1014,6 +1015,7 @@ console.log('\n[R] motion state mirrored from the server');
   const ids = ['cs-peak', 'cs-peak-mark', 'cs-level', 'cs-level-val', 'cs-cooldown', 'cs-tail',
                'cs-clip', 'cs-path', 'cs-save', 'cs-reset', 'cs-global', 'cs-mode', 'cs-night-note',
                'cs-zone-peaks', 'cs-zones', 'cs-zones-only-row', 'cs-zones-only',  // 3.4.0
+               'cs-turns', 'cs-turns-note', 'cs-turns-z', 'cs-turns-i',            // 5.0.0-rc16
                'cs-boost', 'cs-cog', 'cs-level-row', 'cs-level-name', 'cs-zones-edit',
                ...['m', 'z', 'i', 'r', 'f'].flatMap(k => ['cs-h-' + k, 'cs-i-' + k])];
   ids.forEach(id => { DOM[id] = el(id, {setAttribute() {}}); });
@@ -1076,6 +1078,16 @@ console.log('\n[R] motion state mirrored from the server');
   fill({zones: [{...zones[0], closed: false}], zones_only: true});
   check('C49 ... an open zone does not count: the slider stays, for the whole picture',
         DOM['cs-level-row'].style.display === '' && DOM['cs-level-name'].textContent === 'Sensitivity');
+  // 5.0.0-rc16: a camera that turns
+  fill({zones, zones_only: false});
+  g('_csTurnsFill({on: true, note: "Watching"})');
+  check('PTZ switch on: zones and Ignored say that they are not used, the slider is for the whole picture',
+        DOM['cs-turns'].checked === true && DOM['cs-turns-note'].textContent === 'Watching'
+        && DOM['cs-turns-z'].style.display === '' && DOM['cs-turns-i'].style.display === ''
+        && DOM['cs-level-name'].textContent === 'Sensitivity');
+  g('_csTurnsFill({on: false})');
+  check('PTZ ... off: as before', DOM['cs-turns'].checked === false && DOM['cs-turns-z'].style.display === 'none'
+        && DOM['cs-level-name'].textContent === 'Outside zones');
   g('csInfo(null)');
   check('C49 the explanations start closed', ['m', 'z', 'i', 'r', 'f'].every(k => DOM['cs-h-' + k].style.display === 'none'));
   g("csInfo('z')");
@@ -1699,29 +1711,50 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
       else if (page[k] === '}' && --depth === 0) return page.slice(i, k + 1);
     }
   };
-  const consts = ['FEED_DEVICE_POOR', 'FEED_LABEL', 'QUALITY_WINDOW_S'].map(n => {
-    const m = page.match(new RegExp('const ' + n + ' = [^;]+;'));
-    return m ? m[0].replace('const ', 'var ') : '';
-  }).join('\n');
-  vm.runInThisContext((typeof globalThis.FEED_LABEL === 'undefined' && !g('typeof FEED_LABEL !== "undefined"') ? consts : '')
-    + (g('typeof _feedState !== "undefined"') ? '' : '\nvar _feedState = {};') + '\nvar __kfEl = {textContent: "", style: {}};\n'
-    + grab('jsArg') + '\n' + grab('_feedLook') + '\n' + grab('feedLightHTML') + '\n'
-    + grab('_qualityWhy') + '\n'
-    + grab('_kfShow').replace("document.getElementById('focus-kf')", '__kfEl') + '\n'
-    + 'globalThis.__fl = feedLightHTML; globalThis.__look = _feedLook; globalThis.__kf = _kfShow;');
-  const lightOf = st => { vm.runInThisContext('_feedState.c1 = ' + JSON.stringify(st)); return g('__fl({id: "c1", status: "ready"})'); };
-  const red = lightOf({state: 'red', why: 'No video for 12 s'});
-  check('KA1 C39 a red feed: the light carries fl-red and the reason in its title',
-        red.includes('class="feed-light fl-red"') && red.includes('No video for 12 s') && red.includes('data-feed="c1"'));
-  check('KA1 ... a tap tells why without opening Enhanced View',
-        red.includes('event.stopPropagation();feedWhy('));
-  check('KA1 ... no light on a card that is not ready', g('__fl({id: "c1", status: "needs_credentials"})') === '');
-  vm.runInThisContext('_feedState.c1 = {state: "green", why: "steady"}; _go2rtc = {camId: "c1", played: true,'
-    + ' q: {poor: [0,1,1,1,0], why: [[],["lost packets"],["lost packets"],["slow"],[]]}};');
-  const look = g('__look("c1")');
-  check('KA2 C39 Enhanced View: 3 poor seconds on this device turn a green feed yellow, with the cause',
-        look.state === 'yellow' && look.why.includes('lost packets 2 s'), JSON.stringify(look));
-  vm.runInThisContext('_go2rtc = null;');
+  const at = page.indexOf('const CONN_PING_MS'), to = page.indexOf('setInterval(connTick');
+  let sent = [], socks = [];
+  globalThis.__WS = function (url) { this.url = url; this.readyState = 1; this.send = d => sent.push(d); this.close = () => {}; socks.push(this); };
+  const setup = new Function('performance', 'document', 'WebSocket', '_wsURL', 'showToast', 'esc', 'jsArg', '_focusCamId',
+    page.slice(at, to) + grab('dotClass') + grab('statusDotHTML') + 'const _feedStrip = {};' + grab('feedStripHTML')
+    + 'return {connLook, connTick, connReset, statusDotHTML, feedStripHTML, _camLink, _feedStrip, _conn};');
+  let clock = 1000;
+  const C = setup({now: () => clock}, {hidden: false, querySelectorAll: () => []}, globalThis.__WS, p => p, () => {}, x => String(x), x => "'" + x + "'", null);
+  // one answer every 2 s after this many ms (null: none)
+  const run = times => { C.connReset(); socks.at(-1).onopen();
+    for (const ms of times) { const n = sent.at(-1), t = clock; if (ms !== null) { clock = t + ms; socks.at(-1).onmessage({data: n}); } clock = t + 2000; C.connTick(); }
+    return C.connLook('c1', clock); };
+  const near = ms => { C._camLink.c1 = {ms, lost: 0, of: 5, silent: 0}; };
+  near(3);
+  let f = run([12, 12, 12, 12]);
+  check('KA1 5.0.0-rc16 the light adds both parts: 12 ms + 3 ms is green, and a tap names both',
+        f.state === 'green' && f.why === '15 ms in all. This device to AnyCam: 12 ms. AnyCam to the camera: 3 ms', JSON.stringify(f));
+  near(40); f = run([12, 12, 12]);
+  check('KA1 ... 12 + 40 ms is yellow though each part is fast', f.state === 'yellow', JSON.stringify(f));
+  near(3); check('KA1 ... 600 ms on the device\'s part is red', run([600, 600, 600]).state === 'red');
+  f = run([12, null, 12, 12]);
+  check('KA1 ... an answer lost on the way to this device is yellow', f.state === 'yellow' && f.why.includes('lost or late'), JSON.stringify(f));
+  f = run([12, null, null, null]);
+  check('KA1 ... none for 5 s is red, and names the part', f.state === 'red' && f.why.startsWith('This device to AnyCam: no answer'), JSON.stringify(f));
+  C._camLink.c1 = {ms: 3, lost: 1, of: 5, silent: 0};
+  check('KA1 ... the same on the camera\'s part', run([12, 12]).state === 'yellow');
+  C._camLink.c1 = {ms: null, lost: 5, of: 5, silent: 9}; f = run([12, 12]);
+  check('KA1 ... and none there', f.state === 'red' && f.why === 'AnyCam to the camera: no answer for 9 s', JSON.stringify(f));
+  C._camLink.c1 = {}; check('KA1 ... not measured yet: grey', run([12]).state === 'grey');
+  const before = socks.length; run([12, null, null, null, null, null, null, null]);
+  check('KA1 ... a silent socket is opened again, not at every tick', socks.length === before + 2, String(socks.length - before));
+  near(3); run([12, 12]);
+  const dot = C.statusDotHTML({id: 'c1', status: 'ready'});
+  check('KA2 the dot beside the name is the light; a tap tells why without opening Enhanced View',
+        dot.includes('status-dot feed-dot fl-green') && dot.includes("event.stopPropagation();connWhy('c1')"), dot);
+  check('KA2 ... before a camera is logged in it shows the setup problem, as before',
+        C.statusDotHTML({id: 'c1', status: 'needs_credentials'}) === '<div class="status-dot dot-warning"></div>');
+  check('KA2 no strip while nothing is stuck', C.feedStripHTML({id: 'c1', status: 'ready'}).includes('display:none'));
+  C._feedStrip.c1 = {text: 'Full-quality stream stuck since 3:21 PM', why: 'y'};
+  const strip = C.feedStripHTML({id: 'c1', status: 'ready'});
+  check('KA2 a stuck stream: the strip names it, and a tap tells why', !strip.includes('display:none')
+        && strip.includes('Full-quality stream stuck since 3:21 PM') && strip.includes('feedStripWhy('), strip);
+  vm.runInThisContext('var __kfEl = {textContent: "", style: {}};\n'
+    + grab('_kfShow').replace("document.getElementById('focus-kf')", '__kfEl') + '\nglobalThis.__kf = _kfShow;');
   g('__kf("Every 2 seconds")');
   check('KA3 C41 the keyframe line reads "Detected Keyframe Interval: Every 2 seconds"',
         g('__kfEl.textContent') === 'Detected Keyframe Interval: Every 2 seconds' && g('__kfEl.style.display') === '');
