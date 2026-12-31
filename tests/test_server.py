@@ -9465,7 +9465,11 @@ async def test_500_ptz():
             return w.Response(text=SOAP % ('<PTZStatus><Position><PanTilt x="0.1" y="0.2"/></Position></PTZStatus>'
                                            if ">two<" in body else ""))
 
+        moved = [False]
+
         async def isapi(request):
+            if moved[0] and request.host.startswith("127."):
+                return w.Response(status=302, headers={"Location": "elsewhere"})
             if not request.headers.get("Authorization", "").startswith("Digest "):
                 return w.Response(status=401, headers={"WWW-Authenticate": 'Digest qop="auth", realm="cam", nonce="abc"'})
             return w.Response(text="<PTZStatus><azimuth>10</azimuth><elevation>5</elevation></PTZStatus>")
@@ -9496,6 +9500,14 @@ async def test_500_ptz():
               got[0] == "refused" and sum(a == "Digest" for _p, a in seen) <= 2, f"{got} {seen}")
         got = await ask({**camera, "manufacturer": "Hikvision"})
         check("PT7 ... a Hikvision is then asked over ISAPI", got[:2] == ("ISAPI", ((10.0, 5.0), None)), str(got))
+        # 5.0.0-rc17: "localhost" stands in for https: another address to the login, as on the real camera
+        moved[0], encrypted = True, P.Camera._encrypted
+        P.Camera._encrypted = staticmethod(lambda url: url.replace("127.0.0.1", "localhost"))
+        got = await ask({**camera, "manufacturer": "Hikvision"})
+        P.Camera._encrypted = staticmethod(encrypted)
+        moved[0] = False
+        check("PT7 ... also when it sends AnyCam on to its encrypted address",
+              got[:2] == ("ISAPI", ((10.0, 5.0), None)), str(got))
         cd.CAMERAS["p2"].update(camera, onvif_scopes="onvif://www.onvif.org/type/ptz")
 
         async def no_wait(*_a):
@@ -9601,6 +9613,51 @@ async def test_500_ptz():
             check("PT16 a camera without the switch: as before", bool(begun) and P.turns("p2") == 0)
         finally:
             L.time.monotonic, S.on = real, there_is
+        # 5.0.0-rc17: on-screen text
+        from PIL import ImageDraw, ImageFont
+        letters = Image.new("L", (120, 14))
+        # Pillow before 10.1 has the same letters under the older name
+        font = getattr(ImageFont, "load_default_imagefont", ImageFont.load_default)()
+        ImageDraw.Draw(letters).text((2, 1), "Front - Porch", fill=255, font=font)
+        letters = letters.resize((240, 28), Image.Resampling.NEAREST)
+        edge = letters.filter(ImageFilter.MaxFilter(3))
+        dim = view(500).point([v // 2 for v in range(256)])
+
+        def scene(text=False, man=None, lamp=False):
+            pic = dim.copy()
+            if man is not None:
+                pic.paste(150, (man, 380, man + 40, 470))
+            if lamp:
+                pic.paste(255, (600, 415, 625, 440))
+            if text:
+                pic.paste(0, (560, 412), edge)
+                pic.paste(255, (560, 412), letters)
+            return pic
+
+        def small(pics):
+            """Does the check for small movement start on these frames, twelve a second?"""
+            L._CAMS.pop("p1", None), P._STATE.pop("p1", None)
+            hits = []
+            for n, pic in enumerate(pics):
+                P.picture("p1", 100 + n * .08, pic)
+                hits.append(bool(L.small_motion("p1", 100 + n * .08, pic.tobytes())))
+                only.append(P.only_text("p1"))
+            return any(hits)
+        only = []
+        area, M._motion_area_now = M._motion_area_now, lambda _cid: 0.5        # a high sensitivity
+        gone = [scene(True)] * 18 + [scene()] * 18
+        P.set_on("p1", False)
+        check("PT18 a name in the picture that goes away starts the check on any other camera, as before", small(gone))
+        P.set_on("p1", True)
+        only.clear()
+        check("PT18 ... not on one that turns", not small(gone) and any(only) and not P.turns("p1"))
+        check("PT18 ... nor when it comes", not small(gone[::-1]))
+        check("PT19 a lamp that goes on still does", small([scene()] * 18 + [scene(lamp=True)] * 18))
+        only.clear()
+        check("PT19 ... and somebody who walks behind the text while it goes away",
+              small([scene(n < 18, 500 + 7 * n) for n in range(36)]) and not any(only))
+        check("PT19 ... or behind text that stays", small([scene(True, 500 + 8 * n) for n in range(30)]))
+        M._motion_area_now = area
         check("PT17 a turn in a file is seen", P.jumped(view(500), view(900)) and not P.jumped(view(500), view(500)))
     finally:
         for c in reversed(clients):
