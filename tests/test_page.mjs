@@ -1836,15 +1836,15 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   A.aiConf(DOM['ai-conf-person'], true); await settle();
   check('LB6 ... and is stored when let go', JSON.stringify(sent.at(-1)) === '{"confidence":{"person":47}}');
   // 5.0.0-rc18: another model shows its own confidences, and the menu follows what is offered
-  state.models.splice(1, 1, {id: 'nanodet-320-trained', name: 'NanoDet 320 (trained)', note: ''});
+  state.models.splice(1, 1, {id: 'nanodet-trained-custom', name: 'NanoDet-trained-custom', note: ''});
   state.confidence = {...state.confidence, person: 50}; A.openAi(); await settle();
-  check('LB7 the menu follows the models, also when their number stays', DOM['ai-model'].innerHTML.includes('(trained)')
+  check('LB7 the menu follows the models, also when their number stays', DOM['ai-model'].innerHTML.includes('trained-custom')
         && !DOM['ai-model'].innerHTML.includes('YOLOX'));
   check('LB7 ... and the sliders show the positions of the model in use', DOM['ai-pct-person'].textContent === '50%'
         && DOM['ai-conf-person'].value === 50 && !DOM['ai-conf-person'].disabled);
   here = false; globalThis.fetch = (f => async (u, o) => o && JSON.parse(o.body).model && !JSON.parse(o.body).download
     ? reply(409, {need_download: true, mb: 6}) : f(u, o))(globalThis.fetch);
-  DOM['ai-model'].value = 'nanodet-320-trained'; A.aiModel(); await settle();
+  DOM['ai-model'].value = 'nanodet-trained-custom'; A.aiModel(); await settle();
   check('LB7 ... they rest while another model is asked for', A.ask() !== null && DOM['ai-conf-person'].disabled);
   A.aiAnswer(false); await settle();
   check('LB7 ... and work again after Cancel', !DOM['ai-conf-person'].disabled);

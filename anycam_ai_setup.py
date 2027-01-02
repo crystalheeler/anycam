@@ -41,8 +41,8 @@ CONFIDENCE = {"animal": 20, "carried": 50, "electronics": 50, "person": 35, "spo
 # 5.0.0-rc18 (CrystalHeeler, 2027-01-02): the same percentage means something else in each
 # model, so each keeps its own set. Where a model starts when it has none yet; the other
 # kinds start at what is set now
-CONFIDENCE_OWN = {"nanodet-320-trained": {"person": 50, "vehicle": 50},
-                  "libreyolo26n-trained": {"person": 65, "vehicle": 65}}
+CONFIDENCE_START = {"nanodet-trained-custom": {"person": 50, "vehicle": 50},
+                    "libreyolo-trained-custom": {"person": 65, "vehicle": 65}}
 CONFIDENCE_RANGE = (20, 90)          # the models' finds under 20% never reach AnyCam
 DEFAULTS = {"enabled": False, "model": "nanodet-320", "objects": ["animal", "person", "vehicle"],
             "save_raw": True, "boxes": False, "small_motion": True, "confidence": CONFIDENCE,
@@ -82,16 +82,16 @@ OWN_DIR = Path(os.environ.get("ANYCAM_MODEL_DIR", "/config/ai-models"))
 MODELS = {
     "nanodet-320": {"name": "NanoDet 320", "note": "Fastest. Recommended.", "file": "nanodet",
                     "kind": "nanodet", "size": (320, 192), "processes": 3, "threads": 1, "get": _NANODET},
-    "nanodet-320-trained": {"name": "NanoDet 320 (trained)", "note": "NanoDet 320, trained on your own recordings.",
-                            "file": "nanodet-trained", "kind": "nanodet", "size": (320, 192), "processes": 3,
+    "nanodet-trained-custom": {"name": "NanoDet-trained-custom", "note": "NanoDet 320, trained on your own recordings.",
+                            "file": "nanodet-trained-custom", "kind": "nanodet", "size": (320, 192), "processes": 3,
                             "threads": 1, "get": None},
     "libreyolo26n": {"name": "LibreYOLO26 Nano", "note": "A newer model. Its speed on a Raspberry Pi is not measured yet.",
                      "file": "libreyolo26n", "kind": "libreyolo", "size": (320, 192), "processes": 3, "threads": 1,
                      "get": _LIBRE},
-    "libreyolo26n-trained": {"name": "LibreYOLO26 Nano (trained)",
+    "libreyolo-trained-custom": {"name": "LibreYOLO-trained-custom",
                              "note": "LibreYOLO26 Nano, trained on your own recordings. Its speed on a Raspberry Pi "
                                      "is not measured yet.",
-                             "file": "libreyolo26n-trained", "kind": "libreyolo", "size": (320, 192), "processes": 3,
+                             "file": "libreyolo-trained-custom", "kind": "libreyolo", "size": (320, 192), "processes": 3,
                              "threads": 1, "get": None},
     "nanodet-416": {"name": "NanoDet 416", "note": "The same model at a higher resolution. Slower.",
                     "file": "nanodet", "kind": "nanodet", "size": (416, 224), "processes": 3, "threads": 1,
@@ -209,7 +209,7 @@ def _sets(stored: object, now: dict) -> dict[str, dict[str, int]]:
     Up to 5.0.0-rc17 there was one set for all models: that is what "now" is then.
     """
     stored = stored if isinstance(stored, dict) else {}
-    return {m: {**now, **(_percents(stored[m]) if isinstance(stored.get(m), dict) else CONFIDENCE_OWN.get(m, {}))}
+    return {m: {**now, **(_percents(stored[m]) if isinstance(stored.get(m), dict) else CONFIDENCE_START.get(m, {}))}
             for m in MODELS}
 
 

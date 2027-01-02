@@ -8646,21 +8646,21 @@ async def test_500():
 
         # LA27 5.0.0-rc18: the user's own models, and each model's own confidences
         listed = lambda: [m["id"] for m in L.ai_state()["models"]]
-        before, refused = listed(), await L.api_ai(ask({"model": "nanodet-320-trained", "download": True}))
+        before, refused = listed(), await L.api_ai(ask({"model": "nanodet-trained-custom", "download": True}))
         check("LA27 a model the user trained is not in the menu and cannot be chosen without its files",
               before == ["nanodet-320", "libreyolo26n", "nanodet-416", "yolox-tiny"] and refused.status == 400
               and S.SETTINGS["model"] == "nanodet-320" and S.DOWNLOAD["state"] != "downloading", str(before))
         S.OWN_DIR.mkdir()
-        for name in ("nanodet-trained", "libreyolo26n-trained"):
+        for name in ("nanodet-trained-custom", "libreyolo-trained-custom"):
             (S.OWN_DIR / f"{name}.param").write_text("x")
         half = listed()
-        for name in ("nanodet-trained", "libreyolo26n-trained"):
+        for name in ("nanodet-trained-custom", "libreyolo-trained-custom"):
             (S.OWN_DIR / f"{name}.bin").write_text("x")
         check("LA27 ... with both files it is, in order, and needs no download", half == before and listed() == [
-              "nanodet-320", "nanodet-320-trained", "libreyolo26n", "libreyolo26n-trained", "nanodet-416", "yolox-tiny"]
-              and S.installed("nanodet-320-trained") and S.download_mb("libreyolo26n-trained") == 0, str(listed()))
+              "nanodet-320", "nanodet-trained-custom", "libreyolo26n", "libreyolo-trained-custom", "nanodet-416", "yolox-tiny"]
+              and S.installed("nanodet-trained-custom") and S.download_mb("libreyolo-trained-custom") == 0, str(listed()))
         check("LA27 ... no address, name or digest of a trained model is in AnyCam",
-              all(keep_models[m]["get"] is None for m in ("nanodet-320-trained", "libreyolo26n-trained")))
+              all(keep_models[m]["get"] is None for m in ("nanodet-trained-custom", "libreyolo-trained-custom")))
         kept_file = S._file().read_text(encoding="utf-8")
         mine = {"animal": 30, "carried": 31, "electronics": 32, "person": 41, "sports": 21, "vehicle": 42}
         S._file().write_text(json.dumps({"enabled": True, "model": "nanodet-320", "objects": ["person"], "save_raw": False,
@@ -8672,26 +8672,26 @@ async def test_500():
                   "enabled": True, "model": "nanodet-320", "objects": ["person"], "save_raw": False, "boxes": True,
                   "small_motion": False, "confidence": mine, "alerts": ["person"], "alert_push": False}
               and S.SETTINGS["confidences"] == {**dict.fromkeys(S.MODELS, mine),
-                  "nanodet-320-trained": {**mine, "person": 50, "vehicle": 50},
-                  "libreyolo26n-trained": {**mine, "person": 65, "vehicle": 65}}, str(S.SETTINGS))
+                  "nanodet-trained-custom": {**mine, "person": 50, "vehicle": 50},
+                  "libreyolo-trained-custom": {**mine, "person": 65, "vehicle": 65}}, str(S.SETTINGS))
         seen = []
-        for body in ({"model": "nanodet-320-trained"}, {"confidence": {"vehicle": 55}}, {"model": "libreyolo26n-trained"},
-                     {"confidence": {"person": 70, "animal": 19}}, {"model": "nanodet-320-trained"}, {"model": "nanodet-320"}):
+        for body in ({"model": "nanodet-trained-custom"}, {"confidence": {"vehicle": 55}}, {"model": "libreyolo-trained-custom"},
+                     {"confidence": {"person": 70, "animal": 19}}, {"model": "nanodet-trained-custom"}, {"model": "nanodet-320"}):
             seen.append(json.loads((await L.api_ai(ask(body))).body)["confidence"])
             S.load()                             # as after a restart
         check("LA27 a model brings its own confidences back, and a slider changes only the model in use, over restarts",
               seen == [{**mine, "person": 50, "vehicle": 50}, {**mine, "person": 50, "vehicle": 55},
                        {**mine, "person": 65, "vehicle": 65}, {**mine, "person": 70, "vehicle": 65},
                        {**mine, "person": 50, "vehicle": 55}, mine], str(seen))
-        S.save({"model": "libreyolo26n-trained", "confidence": {"person": 41}})
+        S.save({"model": "libreyolo-trained-custom", "confidence": {"person": 41}})
         check("LA27 ... the AI works with the confidences of the model in use; given both, they are the new model's",
               S.start_scores()["person"] == .41 and S.start_scores()["vehicle"] == .65
               and S.SETTINGS["confidences"]["nanodet-320"] == mine)
-        (S.OWN_DIR / "libreyolo26n-trained.bin").unlink()
+        (S.OWN_DIR / "libreyolo-trained-custom.bin").unlink()
         state = L.ai_state()
         check("LA27 ... its files gone: it stays chosen and AnyCam says so, nothing else takes its place",
-              state["own_missing"] and state["missing"] and not S.on() and state["model"] == "libreyolo26n-trained"
-              and "libreyolo26n-trained" in listed())
+              state["own_missing"] and state["missing"] and not S.on() and state["model"] == "libreyolo-trained-custom"
+              and "libreyolo-trained-custom" in listed())
         __import__("shutil").rmtree(S.OWN_DIR)
         S._file().write_text(kept_file, encoding="utf-8")
         S.load()
@@ -10691,6 +10691,8 @@ async def test_no_sound():
         return ms, asyncio.create_task(M._motion_buffer("ns", direct))
 
     async def end(task):
+        # Python 3.10's wait_for can lose a cancel that comes together with data: disarm as well
+        M._motion_state("ns")["enabled"] = False
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 

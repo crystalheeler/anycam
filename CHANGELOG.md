@@ -5,7 +5,7 @@ More AI models to choose from, and each keeps its own confidence settings.
 ### Added
 
 - **LibreYOLO26 Nano in the AI's Model menu.** A newer model than NanoDet, about as large a picture as NanoDet 320 (320x192). The download is about 6 MB, more if it is the first model. Nothing changes until you choose it: the model you use now stays chosen.
-- **Your own trained models.** AnyCam can run a NanoDet or LibreYOLO26 Nano trained on your own recordings. Put its two files into the folder `ai-models` in the add-on's own configuration folder: `nanodet-trained.param` and `.bin`, or `libreyolo26n-trained.param` and `.bin`. Only then does the menu show it, as "(trained)". The files survive updates and are never uploaded with recordings. AnyCam contains no trained models. After replacing the files, restart AnyCam.
+- **Your own trained models.** AnyCam can run a NanoDet or LibreYOLO26 Nano trained on your own recordings. Put its two files into the folder `ai-models` in the add-on's own configuration folder: `nanodet-trained-custom.param` and `.bin`, or `libreyolo-trained-custom.param` and `.bin`. Only then does the menu show it, as "NanoDet-trained-custom" or "LibreYOLO-trained-custom". The files survive updates and are never uploaded with recordings. AnyCam contains no trained models. After replacing the files, restart AnyCam.
 
 ### Changed
 

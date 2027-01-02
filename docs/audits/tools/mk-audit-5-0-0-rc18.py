@@ -22,7 +22,7 @@ def story():
            "and separate confidence settings for each model.")]
     s += [h1("What is different"),
           table([["Part", "Behaviour"],
-                 ["Model menu", "NanoDet 320, NanoDet 320 (trained), LibreYOLO26 Nano, LibreYOLO26 Nano (trained), NanoDet 416, "
+                 ["Model menu", "NanoDet 320, NanoDet-trained-custom, LibreYOLO26 Nano, LibreYOLO-trained-custom, NanoDet 416, "
                   "YOLOX-Tiny. The model in use stays chosen."],
                  ["Trained models", "Not in AnyCam, its package or any download. Shown only where their two files lie in the "
                   "add-on's ai-models folder. The folder survives updates and recording uploads do not read it."],
@@ -36,9 +36,9 @@ def story():
             "detection. Each cell: people, vehicles, animals found / false names."),
           table([["Model", "Confidence", "Training test", "AnyCam"],
                  ["NanoDet 320", "40%", "95, 176, 0 / 15", "98, 183, 0 / 15"],
-                 ["NanoDet 320 (trained)", "52%", "180, 413, 4 / 15", "181, 410, 4 / 14"],
+                 ["NanoDet-trained-custom", "52%", "180, 413, 4 / 15", "181, 410, 4 / 14"],
                  ["LibreYOLO26 Nano", "39%", "135, 249, 0 / 13", "134, 243, 0 / 20"],
-                 ["LibreYOLO26 Nano (trained)", "64%", "191, 402, 4 / 14", "188, 400, 4 / 13"]],
+                 ["LibreYOLO-trained-custom", "64%", "191, 402, 4 / 14", "188, 400, 4 / 13"]],
                 [2.1 * inch, 0.9 * inch, 1.8 * inch, 1.8 * inch]),
           p("Of 1,979 finds with a score of 0.5 or more, AnyCam made 1,978 as well. NanoDet 416 and YOLOX-Tiny run the same "
             "code as before.")]
