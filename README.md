@@ -26,7 +26,7 @@ anycam_upload.py        Recording upload by SFTP, FTPS or FTP
 anycam_ai.py            The AI: woken by motion, it follows, decides and names recordings
 anycam_ai_alerts.py     Alerts by object type
 anycam_ai_setup.py      The AI's settings and its download (ncnn, NumPy, the models)
-anycam_ai_worker.py     The process a model runs in (NanoDet or YOLOX-Tiny, on ncnn)
+anycam_ai_worker.py     The process a model runs in (NanoDet, LibreYOLO26 or YOLOX-Tiny, on ncnn)
 anycam_tracker.py       Follows objects from frame to frame
 anycam_boxes.py         The small file with the AI's boxes beside each recording
 anycam_host.py          Connects the files above to camera_discovery.py
@@ -48,8 +48,9 @@ docs/legacy/            Pre-repository working documents
 ## The AI
 
 AnyCam ships without an AI. Turning it on downloads, once, [ncnn](https://github.com/Tencent/ncnn)
-(BSD 3-Clause), NumPy and the chosen model: [NanoDet-Plus](https://github.com/RangiLyu/nanodet) or
-[YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) (both Apache 2.0). It runs on the
+(BSD 3-Clause), NumPy and the chosen model: [NanoDet-Plus](https://github.com/RangiLyu/nanodet),
+[LibreYOLO26 Nano](https://huggingface.co/LibreYOLO/LibreYOLO26n) or
+[YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) (all Apache 2.0). It runs on the
 Home Assistant machine; no picture leaves it. Licences: `www/ai-LICENSES.txt`.
 
 ## Release process

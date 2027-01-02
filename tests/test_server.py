@@ -8608,8 +8608,9 @@ async def test_500():
         S.DATA_DIR = L.DATA_DIR = box
         S.LIBS.clear()
         S.LIBS[__import__("platform").machine()] = [(root + "/lib.whl", sha(lib), 1_600_000)]
+        S.OWN_DIR = box / "own"                  # 5.0.0-rc18: the user's own models
         for m in S.MODELS.values():
-            m["get"] = (root + "/net.zip", sha(net), 2_400_000)
+            m["get"] = m["get"] and (root + "/net.zip", sha(net), 2_400_000)
         S.MODELS["yolox-tiny"]["get"] = (root + "/bad.zip", sha(net), 9_000_000)
         S.load()
         first = dict(S.SETTINGS)
@@ -8617,7 +8618,7 @@ async def test_500():
         check("LA4 the AI is off at first, and turning it on asks before a download",
               first == {"enabled": False, "model": "nanodet-320", "objects": ["animal", "person", "vehicle"],
                         "save_raw": True, "boxes": False, "small_motion": True, "alerts": [], "alert_push": True,
-                        "confidence": S.CONFIDENCE}
+                        "confidence": S.CONFIDENCE, "confidences": first["confidences"]}
               and no.status == 409 and json.loads(no.body)["need_download"] is True
               and json.loads(no.body)["mb"] == 4 and not hits and S.SETTINGS["enabled"] is False, str(no.body))
         yes = json.loads((await L.api_ai(ask({"enabled": True, "download": True}))).body)
@@ -8642,6 +8643,58 @@ async def test_500():
         check("LA4 ... unknown values change nothing", junk.status == 200 and S.SETTINGS["objects"] == ["person"]
               and S.SETTINGS["model"] == "nanodet-416" and S.SETTINGS["boxes"] is False)
         S.save({"model": "nanodet-320", "objects": ["animal", "person", "vehicle"]})
+
+        # LA27 5.0.0-rc18: the user's own models, and each model's own confidences
+        listed = lambda: [m["id"] for m in L.ai_state()["models"]]
+        before, refused = listed(), await L.api_ai(ask({"model": "nanodet-320-trained", "download": True}))
+        check("LA27 a model the user trained is not in the menu and cannot be chosen without its files",
+              before == ["nanodet-320", "libreyolo26n", "nanodet-416", "yolox-tiny"] and refused.status == 400
+              and S.SETTINGS["model"] == "nanodet-320" and S.DOWNLOAD["state"] != "downloading", str(before))
+        S.OWN_DIR.mkdir()
+        for name in ("nanodet-trained", "libreyolo26n-trained"):
+            (S.OWN_DIR / f"{name}.param").write_text("x")
+        half = listed()
+        for name in ("nanodet-trained", "libreyolo26n-trained"):
+            (S.OWN_DIR / f"{name}.bin").write_text("x")
+        check("LA27 ... with both files it is, in order, and needs no download", half == before and listed() == [
+              "nanodet-320", "nanodet-320-trained", "libreyolo26n", "libreyolo26n-trained", "nanodet-416", "yolox-tiny"]
+              and S.installed("nanodet-320-trained") and S.download_mb("libreyolo26n-trained") == 0, str(listed()))
+        check("LA27 ... no address, name or digest of a trained model is in AnyCam",
+              all(keep_models[m]["get"] is None for m in ("nanodet-320-trained", "libreyolo26n-trained")))
+        kept_file = S._file().read_text(encoding="utf-8")
+        mine = {"animal": 30, "carried": 31, "electronics": 32, "person": 41, "sports": 21, "vehicle": 42}
+        S._file().write_text(json.dumps({"enabled": True, "model": "nanodet-320", "objects": ["person"], "save_raw": False,
+                                         "boxes": True, "small_motion": False, "confidence": mine, "alerts": ["person"],
+                                         "alert_push": False}), encoding="utf-8")
+        S.load()
+        check("LA27 the first start after 5.0.0-rc17 changes nothing, and every model starts from those confidences",
+              {k: v for k, v in S.SETTINGS.items() if k != "confidences"} == {
+                  "enabled": True, "model": "nanodet-320", "objects": ["person"], "save_raw": False, "boxes": True,
+                  "small_motion": False, "confidence": mine, "alerts": ["person"], "alert_push": False}
+              and S.SETTINGS["confidences"] == {**dict.fromkeys(S.MODELS, mine),
+                  "nanodet-320-trained": {**mine, "person": 50, "vehicle": 50},
+                  "libreyolo26n-trained": {**mine, "person": 65, "vehicle": 65}}, str(S.SETTINGS))
+        seen = []
+        for body in ({"model": "nanodet-320-trained"}, {"confidence": {"vehicle": 55}}, {"model": "libreyolo26n-trained"},
+                     {"confidence": {"person": 70, "animal": 19}}, {"model": "nanodet-320-trained"}, {"model": "nanodet-320"}):
+            seen.append(json.loads((await L.api_ai(ask(body))).body)["confidence"])
+            S.load()                             # as after a restart
+        check("LA27 a model brings its own confidences back, and a slider changes only the model in use, over restarts",
+              seen == [{**mine, "person": 50, "vehicle": 50}, {**mine, "person": 50, "vehicle": 55},
+                       {**mine, "person": 65, "vehicle": 65}, {**mine, "person": 70, "vehicle": 65},
+                       {**mine, "person": 50, "vehicle": 55}, mine], str(seen))
+        S.save({"model": "libreyolo26n-trained", "confidence": {"person": 41}})
+        check("LA27 ... the AI works with the confidences of the model in use; given both, they are the new model's",
+              S.start_scores()["person"] == .41 and S.start_scores()["vehicle"] == .65
+              and S.SETTINGS["confidences"]["nanodet-320"] == mine)
+        (S.OWN_DIR / "libreyolo26n-trained.bin").unlink()
+        state = L.ai_state()
+        check("LA27 ... its files gone: it stays chosen and AnyCam says so, nothing else takes its place",
+              state["own_missing"] and state["missing"] and not S.on() and state["model"] == "libreyolo26n-trained"
+              and "libreyolo26n-trained" in listed())
+        __import__("shutil").rmtree(S.OWN_DIR)
+        S._file().write_text(kept_file, encoding="utf-8")
+        S.load()
 
         # LA5 a camera whose motion wakes it
         worker = SCRATCH / "fake_ai_worker.py"
@@ -9058,7 +9111,8 @@ async def test_500():
                                          "save_raw": True, "boxes": True}), encoding="utf-8")
         S.load()
         check("LA22 ... settings of 5.0.0-rc8 stay, the new ones get their first values",
-              S.SETTINGS == {**S.DEFAULTS, "enabled": True, "model": "nanodet-416", "objects": list(S.KINDS), "boxes": True}
+              S.SETTINGS == {**S.DEFAULTS, "enabled": True, "model": "nanodet-416", "objects": list(S.KINDS), "boxes": True,
+                             "confidences": S.SETTINGS["confidences"]}
               and S.SETTINGS["alerts"] == [] and S.SETTINGS["small_motion"] and S.SETTINGS["alert_push"])
         S._file().write_text(old, encoding="utf-8")
         S.load()

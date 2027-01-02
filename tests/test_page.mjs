@@ -1764,8 +1764,8 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
 
 // ── LB. 5.0.0 (C48): the AI window asks before a download ───────────────────
 {
-  const box = id => DOM[id] = el(id, {checked: false, options: [], scrollIntoView() {}});
-  const ids = ['ai-btn', 'ai-over-bar', 'ai-miss-bar', 'ai-miss-text', 'ai-modal', 'ai-on', 'ai-model', 'ai-model-note', 'ai-ask', 'ai-ask-text',
+  const box = id => DOM[id] = el(id, {checked: false, options: [], dataset: {}, scrollIntoView() {}});
+  const ids = ['ai-btn', 'ai-over-bar', 'ai-miss-bar', 'ai-miss-text', 'ai-miss-btn', 'ai-modal', 'ai-on', 'ai-model', 'ai-model-note', 'ai-ask', 'ai-ask-text',
                'ai-status', 'ai-error', 'ai-objects', 'ai-raw', 'ai-boxes', 'ai-cams',
                ...['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].flatMap(k => ['ai-obj-' + k, 'ai-alert-' + k, 'ai-conf-' + k, 'ai-pct-' + k]),
                'ai-push', 'ai-small'];
@@ -1793,7 +1793,7 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   };
   const g = src => vm.runInThisContext(src);
   g('(function(){ const BASE = "", esc = String, cameras = [], displayName = c => c.name;\n' + part
-    + '\nglobalThis.__ai = {openAi, closeAi, aiSwitch, aiAnswer, aiObjects, aiAgain, aiAlerts, aiConf, ask: () => _aiAsk}; })()');
+    + '\nglobalThis.__ai = {openAi, closeAi, aiSwitch, aiAnswer, aiObjects, aiAgain, aiAlerts, aiConf, aiModel, ask: () => _aiAsk}; })()');
   const A = globalThis.__ai, settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
   A.openAi(); await settle();
   DOM['ai-on'].checked = true; A.aiSwitch(); await settle();
@@ -1835,6 +1835,23 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
         && DOM['ai-conf-person'].value === '47' && !('confidence' in sent.at(-1)));
   A.aiConf(DOM['ai-conf-person'], true); await settle();
   check('LB6 ... and is stored when let go', JSON.stringify(sent.at(-1)) === '{"confidence":{"person":47}}');
+  // 5.0.0-rc18: another model shows its own confidences, and the menu follows what is offered
+  state.models.splice(1, 1, {id: 'nanodet-320-trained', name: 'NanoDet 320 (trained)', note: ''});
+  state.confidence = {...state.confidence, person: 50}; A.openAi(); await settle();
+  check('LB7 the menu follows the models, also when their number stays', DOM['ai-model'].innerHTML.includes('(trained)')
+        && !DOM['ai-model'].innerHTML.includes('YOLOX'));
+  check('LB7 ... and the sliders show the positions of the model in use', DOM['ai-pct-person'].textContent === '50%'
+        && DOM['ai-conf-person'].value === 50 && !DOM['ai-conf-person'].disabled);
+  here = false; globalThis.fetch = (f => async (u, o) => o && JSON.parse(o.body).model && !JSON.parse(o.body).download
+    ? reply(409, {need_download: true, mb: 6}) : f(u, o))(globalThis.fetch);
+  DOM['ai-model'].value = 'nanodet-320-trained'; A.aiModel(); await settle();
+  check('LB7 ... they rest while another model is asked for', A.ask() !== null && DOM['ai-conf-person'].disabled);
+  A.aiAnswer(false); await settle();
+  check('LB7 ... and work again after Cancel', !DOM['ai-conf-person'].disabled);
+  Object.assign(state, {missing: true, own_missing: true, missing_mb: 0}); A.openAi(); await settle();
+  check('LB7 an own model without its files: no download button', DOM['ai-miss-btn'].style.display === 'none'
+        && DOM['ai-miss-text'].textContent.includes('ai-models'));
+  Object.assign(state, {missing: false, own_missing: false}); A.openAi(); await settle();
   const n = sent.length;
   ['person', 'animal', 'vehicle', 'carried', 'sports', 'electronics'].forEach(k => { DOM['ai-obj-' + k].checked = false; });
   A.aiObjects(DOM['ai-obj-person']); await settle();
