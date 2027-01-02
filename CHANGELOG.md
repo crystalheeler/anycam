@@ -1,3 +1,28 @@
+## 5.0.0-rc19
+
+A public trained model, Ignore in the live view, and AnyCam recognizes a camera that got a new address.
+
+### Added
+
+- **NanoDet-trained-public in the AI's Model menu.** NanoDet 320, trained further on public pictures. In a test on 2,146 pictures from public places it had never seen, it found more people, vehicles and animals than NanoDet 320. Person starts at 55% and Vehicle at 50%, the rest at the positions you have now. It is slightly worse with other objects, such as chairs. The download is about 2 MB, more if it is the first model. Nothing changes until you choose it: the model you use now stays chosen.
+- **A second version of your own trained models.** Next to the files of 5.0.0-rc18, the folder `ai-models` can now also hold `nanodet-trained-custom-2.param` and `.bin`, and `libreyolo-trained-custom-2.param` and `.bin`. The menu shows each only when both its files are there. The first versions stay as they are, and each keeps its own confidence settings.
+- **Ignore something in the live view, too.** When follow-boxes are on in the AI window, click a wrong box in Enhanced View. AnyCam holds that moment while you decide, with the same panel as in the player: Ignore, Cancel and Undo. It goes into the same Ignored list in the camera's settings.
+- **AnyCam offers to restore the settings of a camera it knows, found at a new network address.** Before, a camera or recorder that got a new address came back as new, with motion detection off. Now a message above the cards asks once for the whole device, and each of its cards has its own Restore button. **Restore settings** brings back the names, zones, recording settings, motion detection and the "lost video" alert choice, puts the cards back in their old places on the page, and replaces old cards that are still there. **Start fresh** keeps them as new cameras. Nothing changes until you choose. A recorder needs its password first.
+- **One notification on your phones when a scan finds such a camera.** One for each device, not for each camera.
+
+### Fixed
+
+- The yellow bar on a card no longer says "Full-quality stream stuck" when the camera itself is not there. A card that says "Not found after upgrade" has no bar; a camera that does not answer says "No video since ...".
+- "Not found after upgrade" goes away by itself as soon as video from the camera arrives, also on a page that is open.
+- The "lost its video" notification also comes for a camera that was already off when AnyCam started.
+
+### Known issues
+
+- Live boxes only show while something moves, so a false one can be gone after a second or two. It is still in the recording, where you can click it.
+- On something fast, the live box can be a little behind the picture, also in the held picture.
+- Cameras whose boxes come only after the recording is checked (4K only) have none in the live view. Use the player for them. Ignore isn't used on a camera that turns.
+- AnyCam notices a new address only at a scan: when you start one, or after an update.
+
 ## 5.0.0-rc18
 
 More AI models to choose from, and each keeps its own confidence settings.

@@ -3,6 +3,8 @@ What AnyCam downloads when the AI is turned on, and its licences.
   ncnn 1.0.20261020       the program the models run in. BSD 3-Clause.   https://github.com/Tencent/ncnn
   NumPy 2.4.6             BSD 3-Clause; the package has its licence file. https://numpy.org
   NanoDet-Plus-m 416      Apache License 2.0.   https://github.com/RangiLyu/nanodet
+  NanoDet-trained-public  Apache License 2.0. NanoDet-Plus-m 416, changed by AnyCam: trained further,
+                          and converted to ncnn at 320x192.
   YOLOX-Tiny              Apache License 2.0.   https://github.com/Megvii-BaseDetection/YOLOX
                           Converted to ncnn by AnyCam from the official weights.
   LibreYOLO26n            Apache License 2.0.   https://huggingface.co/LibreYOLO/LibreYOLO26n

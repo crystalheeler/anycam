@@ -624,7 +624,7 @@ if "display:flexbox" in src.replace(" ", "") or "display: flexbox" in src:
 # Enhanced View bar pushed its controls off a phone's screen and the settings
 # dialog could not scroll (CrystalHeeler, 2026-10-19). Every fixed box on the
 # page must be checked here or named as an exemption, so a new one is reviewed.
-R10_SCROLL = {".modal", "#zone-panel"}        # fit the screen's height, scroll inside
+R10_SCROLL = {".modal", "#zone-panel", "#la-ask"}        # fit the screen's height, scroll inside
 R10_WIDTH = {".modal", ".cs-modal"}           # width capped by the screen
 R10_BARS = {"#focus-bar", "#update-bar"}                     # grow, never a fixed height
 R10_TOASTS = {"#toast"}                       # never wider than the screen
@@ -633,6 +633,9 @@ R10_EXEMPT = {"#card-drop-line": "a 2 px drop line",
               "#focus-overlay": "full screen by design",
               "#pl-overlay": "full screen by design; #pl-box takes its width from the screen's height",
               ".modal-backdrop": "full screen; its .modal is checked",
+              "#la-still": "the held picture, laid exactly over the live one",
+              "#la-hint": "one short line, never wider than the screen",
+              "#la-told": "one short line, never wider than the screen; wraps",
               "#zone-svg,#zone-still": "drawing layers that cover the picture"}
 
 

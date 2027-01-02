@@ -160,6 +160,7 @@ async function loadCameras() {
   try {
     cameras = embedFilter(await (await fetch(BASE + '/api/cameras')).json());
     await syncMotion(false);   // 2.6.5: cards start with the server's motion state
+    await knownLoad(false);    // 5.0.0-rc19
     renderGrid();
   } catch(e) {
     console.error('loadCameras error:', e);
@@ -1015,10 +1016,16 @@ function connFocusShow() {
   }
 }
 async function syncFeed() {
+  let all;
   try {
-    const all = await (await fetch(BASE + '/api/feed')).json();
-    Object.keys(all || {}).forEach(id => { _feedStrip[id] = all[id].strip; _camLink[id] = all[id].link; });
+    all = await (await fetch(BASE + '/api/feed')).json() || {};
+    Object.keys(all).forEach(id => { _feedStrip[id] = all[id].strip; _camLink[id] = all[id].link; });
   } catch (e) { return; }
+  // 5.0.0-rc19: its video arrived, so the card no longer says Not found after upgrade
+  cameras.filter(c => c.upgrade_missing && all[c.id] && all[c.id].missing === false).forEach(c => {
+    c.upgrade_missing = false;
+    updateCard(c);
+  });
   document.querySelectorAll('[data-strip]').forEach(el => {
     try { _stripPaint(el, el.dataset.strip); } catch (e) {}
   });
@@ -1196,9 +1203,14 @@ async function _csIgnLoad(camId) {
 }
 
 // "Porch-20261231-101500" -> "10:15 AM recording, 12/31"
-function ignFrom(rec) {
+// without a recording it was ignored in the live view, at that time
+function ignFrom(rec, at) {
   const m = /-\d{4}(\d\d)(\d\d)-(\d\d)(\d\d)\d\d$/.exec(rec || '');
-  if (!m) return '';
+  if (!m) {
+    const d = new Date(at * 1000), h = d.getHours();
+    return rec || !at ? '' : 'From the live view, ' + (h % 12 || 12) + ':' + String(d.getMinutes()).padStart(2, '0')
+      + (h < 12 ? ' AM, ' : ' PM, ') + (d.getMonth() + 1) + '/' + d.getDate();
+  }
   return 'From the ' + (m[3] % 12 || 12) + ':' + m[4] + (m[3] < 12 ? ' AM' : ' PM') + ' recording, ' + +m[1] + '/' + +m[2];
 }
 
@@ -1213,9 +1225,9 @@ function _csIgnRender() {
     ? '<div class="ign"><span></span><span>' + esc(cap(i.kind)) + ' counts here again.</span>'
       + '<button class="btn btn-ghost btn-sm" onclick="csIgnSet(' + jsArg(i.id) + ',true)">Undo</button></div>'
     : '<div class="ign">' + (i.pic ? '<img alt="" src="' + esc(i.pic) + '">' : '<i></i>') + '<span>'
-      + (g.show ? here.indexOf(i) + 1 + '. ' : '') + esc(cap(i.kind)) + '<small>' + esc(ignFrom(i.rec)) + '</small></span>'
+      + (g.show ? here.indexOf(i) + 1 + '. ' : '') + esc(cap(i.kind)) + '<small>' + esc(ignFrom(i.rec, i.at)) + '</small></span>'
       + '<button class="btn btn-ghost btn-sm" onclick="csIgnSet(' + jsArg(i.id) + ',false)">Remove</button></div>').join('')
-    || '<div class="cs-help">Nothing is ignored. To ignore something, play a recording and click the wrong box.</div>';
+    || '<div class="cs-help">Nothing is ignored. To ignore something, play a recording or open Enhanced View, and click the wrong box.</div>';
   pic.style.display = g.show ? '' : 'none';
   if (g.show && !pic.querySelector('img')) {
     pic.innerHTML = '<img alt="The camera now" src="' + BASE + '/snapshot/' + encodeURIComponent(g.camera) + '?t=' + Date.now() + '"><div></div>';
@@ -1683,6 +1695,81 @@ async function rsApply() {
     err.textContent = 'Restore failed: ' + (e.message || e);
     rsCount();
   }
+}
+
+/* ── 5.0.0-rc19: a camera AnyCam knows, found at a new address ─────────────
+ * One message above the cards for each device (a recorder's cameras together):
+ * Restore settings or Start fresh. Each of its cards has its own Restore button.
+ * Nothing changes until the answer (anycam_known.py). */
+let _known = [];                   // the open questions, as /api/known gives them
+let _knownBusy = false;
+
+function _knownOf(camId) { return _known.find(o => o.cameras.includes(camId)); }
+
+async function knownLoad(redraw) {
+  if (_knownBusy) return;
+  try {
+    const d = await (await fetch(BASE + '/api/known')).json();
+    if (!_knownBusy) _knownShow(d.offers || [], redraw);
+  } catch (e) {}
+}
+setInterval(() => knownLoad(true), 5000);
+
+function _knownShow(offers, redraw) {
+  if (JSON.stringify(offers) === JSON.stringify(_known)) return;
+  const before = _known.flatMap(o => o.cameras);
+  _known = offers;
+  document.getElementById('known-bar').innerHTML = offers.map(knownHTML).join('');
+  const now = offers.flatMap(o => o.cameras);
+  if (redraw) cameras.filter(c => before.includes(c.id) !== now.includes(c.id)).forEach(updateCard);
+}
+
+function knownHTML(o) {
+  const many = o.names.length > 1;
+  const text = 'AnyCam knows ' + (many ? 'them' : 'it') + ' from ' + esc(o.was) + '. '
+    + (o.login ? 'Enter the password on the card first. Then you can restore the settings.'
+      : 'Restore settings brings back the names, zones, recording settings and motion detection.'
+        + (o.old_cards ? ' It also replaces the old card' + (o.old_cards > 1 ? 's' : '') + '.' : ''))
+    + (o.watched ? ' Until then motion detection stays off.' : '');
+  return '<div class="known"><b>' + (many ? o.names.length + ' cameras' : esc(o.names[0]))
+    + ' found at a new address: ' + esc(o.ip) + '</b>'
+    + (many ? '<p>' + o.names.map(esc).join(', ') + '</p>' : '') + text
+    + '<div class="known-btns">'
+    + (o.login ? '' : '<button class="btn btn-primary btn-sm" onclick="knownAnswer(' + jsArg(o.id) + ',\'restore\')">Restore settings</button>')
+    + '<button class="btn btn-ghost btn-sm" onclick="knownAnswer(' + jsArg(o.id) + ',\'fresh\')">Start fresh</button></div></div>';
+}
+
+function knownCardHTML(cam) {
+  const o = _knownOf(cam.id);
+  if (!o) return '';
+  return '<div class="known-card"><span>' + (_motionEnabled[cam.id] ? '' : 'Not recording: motion detection is off') + '</span>'
+    + '<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();knownAnswer(' + jsArg(o.id)
+    + ',\'restore\',' + jsArg(cam.id) + ')">Restore</button></div>';
+}
+
+async function knownAnswer(id, action, camId) {
+  if (_knownBusy) return;
+  _knownBusy = true;
+  const lock = on => document.querySelectorAll('.known button, .known-card button').forEach(b => { b.disabled = on; });
+  lock(true);                      // the answer can take some seconds while many cards load pictures
+  if (action === 'restore') showToast('Restoring…');
+  try {
+    const r = await fetch(BASE + '/api/known', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(camId ? {id, action, cameras: [camId]} : {id, action})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    const n = d.restored.length, bad = Object.keys(d.problems || {}).length;
+    if (action === 'restore')
+      showToast('Restored ' + n + (n === 1 ? ' camera' : ' cameras')
+        + (bad ? ' (' + bad + ' with problems: see the log)' : ''), !!bad);
+    _knownShow(d.offers || [], false);
+  } catch (e) {
+    showToast('That did not work: ' + (e.message || e), true);
+  } finally {
+    _knownBusy = false;
+    lock(false);
+  }
+  await loadCameras();
 }
 
 function closeUpload() {
@@ -3515,6 +3602,7 @@ async function closeFocus() {
   document.getElementById('focus-zone-show').checked = false;
   if (_ze) _zoneTeardown();
   _zoneShowOff();
+  laStop();                 // 5.0.0-rc19
   _focusSession++;          // any open still awaiting the server bails out
   _focusCamId  = null;
   _focusEngine = null;
@@ -3536,7 +3624,8 @@ async function closeFocus() {
 // Close focus on Escape key
 document.addEventListener('keydown', e => {
   if (zoneKey(e)) return;   // 3.4.0: the zone window uses Esc, Enter and Backspace
-  if (e.key === 'Escape' && _focusCamId) closeFocus();
+  if (e.key === 'Escape' && _laAsking()) laNo();          // 5.0.0-rc19
+  else if (e.key === 'Escape' && _focusCamId) closeFocus();
   else if (e.key === 'Escape' && document.getElementById('cs-ask-modal').classList.contains('open')) csResetAsk(false);
   else if (e.key === 'Escape' && _csCamId) closeCamSettings();
   else if (e.key === 'Escape' && document.getElementById('upload-modal').classList.contains('open')) closeUpload();
@@ -4391,23 +4480,33 @@ function _aiBoxes(boxes, r) {
 function _aiHide() {
   const svg = document.getElementById('ai-svg');
   if (svg) { svg.style.display = 'none'; svg.innerHTML = ''; }
+  laSeen(null);
+}
+
+// lay a drawing exactly over the live picture
+function _overPicture(el, r) {
+  Object.assign(el.style, {left: r.left + 'px', top: r.top + 'px', width: r.width + 'px',
+                           height: r.height + 'px', display: 'block'});
+  if (el.tagName !== 'CANVAS') el.setAttribute('viewBox', '0 0 ' + r.width + ' ' + r.height);
 }
 
 async function _aiPoll() {
   const camId = _focusCamId;
   let wait = AI_IDLE_MS;
+  if (_laHolds()) { _aiTimer = setTimeout(_aiPoll, AI_POLL_MS); return; }      // 5.0.0-rc19: that moment stays
   if (camId && _ai && _ai.enabled && _ai.boxes && !document.hidden && !_ze) {
     try {
       const d = await (await fetch(BASE + '/api/cameras/' + encodeURIComponent(camId) + '/ai')).json();
-      if (camId === _focusCamId && !d.off && d.boxes.length) {
-        const r = _zoneRect(), svg = document.getElementById('ai-svg');
-        Object.assign(svg.style, {left: r.left + 'px', top: r.top + 'px', width: r.width + 'px',
-                                  height: r.height + 'px', display: 'block'});
-        svg.setAttribute('viewBox', '0 0 ' + r.width + ' ' + r.height);
-        svg.innerHTML = _aiBoxes(d.boxes, r);
-      } else _aiHide();
+      if (!_laAsking()) {                  // a click may have come while this was asked
+        if (camId === _focusCamId && !d.off && d.boxes.length) {
+          const r = _zoneRect(), svg = document.getElementById('ai-svg');
+          _overPicture(svg, r);
+          svg.innerHTML = _aiBoxes(d.boxes, r);
+          laSeen(camId, d);
+        } else _aiHide();
+      }
       wait = AI_POLL_MS;
-    } catch (e) { _aiHide(); }
+    } catch (e) { if (!_laAsking()) _aiHide(); }
   } else _aiHide();
   _aiTimer = setTimeout(_aiPoll, wait);
 }
@@ -4495,18 +4594,38 @@ async function ignAsk(method, asked) {
   return d;
 }
 
-// the smallest box under this point: {kind, box}, or null
-function plBoxAt(objs, t, x, y, w, h) {
+// the panel's words, the same in the player ('pl') and in the live view ('la')
+function ignAskFill(at, what, camId) {
+  const el = id => document.getElementById(at + '-ask-' + id);
+  const cam = cameras.find(c => c.id === camId), kind = ignName(what), a = /^[aeiou]/.test(kind) ? 'An ' : 'A ';
+  el('title').textContent = 'Ignore this ' + kind + ' here?';
+  el('text').textContent = a + kind + ' of about this size in this spot on ' + (cam ? displayName(cam) : camId)
+    + " won't count any more: no recording and no alert because of it. Everything else still counts.";
+  el('care').textContent = 'Careful: a real ' + kind + ' of about this size in this spot can be ignored too, until '
+    + (what === 'person' ? 'they step' : 'it moves') + " away. AnyCam can't tell them apart.";
+  el('yes').textContent = 'Ignore ' + kind + ' here';
+  el('yes').disabled = false;
+  el('error').textContent = '';
+}
+
+const ignTold = kind => ignName(kind)[0].toUpperCase() + ignName(kind).slice(1) + ' ignored here.';
+
+// the smallest box under this point, of [{kind, box}]: {kind, box}, or null
+function ignUnder(boxes, x, y, w, h) {
   let best = null;
-  for (const o of objs) {
-    const f = plAt(o.finds, t);
-    if (!f || !f[5]) continue;
-    const bw = (f[3] - f[1]) * w, bh = (f[4] - f[2]) * h;
+  for (const {kind, box} of boxes) {
+    const bw = (box[2] - box[0]) * w, bh = (box[3] - box[1]) * h;
     const rx = Math.max(0, PL_TAP - bw) / 2, ry = Math.max(0, PL_TAP - bh) / 2;
-    if (x < f[1] * w - rx || x > f[3] * w + rx || y < f[2] * h - ry || y > f[4] * h + ry) continue;
-    if (!best || bw * bh < best.size) best = {kind: o.kind, box: f.slice(1, 5), size: bw * bh};
+    if (x < box[0] * w - rx || x > box[2] * w + rx || y < box[1] * h - ry || y > box[3] * h + ry) continue;
+    if (!best || bw * bh < best.size) best = {kind, box, size: bw * bh};
   }
   return best;
+}
+
+// the same for a recording at time t
+function plBoxAt(objs, t, x, y, w, h) {
+  return ignUnder(objs.map(o => ({kind: o.kind, at: plAt(o.finds, t)})).filter(o => o.at && o.at[5])
+    .map(o => ({kind: o.kind, box: o.at.slice(1, 5)})), x, y, w, h);
 }
 
 function plSvg(objs, t, w, h) {
@@ -4566,7 +4685,7 @@ function _plHint() {
   for (const id of ['hint', 'track', 'ctl']) _plEl(id).style.display = asking ? 'none' : '';
   let html = '';
   if (pl.told) {
-    html = '<span>' + esc(ignName(pl.told.kind)[0].toUpperCase() + ignName(pl.told.kind).slice(1)) + ' ignored here.</span>'
+    html = '<span>' + esc(ignTold(pl.told.kind)) + '</span>'
       + '<button onclick="plIgnoreUndo()">Undo</button><button onclick="plIgnoreList()">See the list</button>';
   } else if (pl.error) html = '<span>' + esc(pl.error) + '</span>';
   else if (pl.ign && pl.ign.camera && _plBoxes && !pl.bad) {
@@ -4592,15 +4711,7 @@ function plTap(e) {
   _plEl('video').pause();
   _pl.ask = under;
   _pl.told = _pl.error = null;
-  const cam = cameras.find(c => c.id === _pl.ign.camera), kind = ignName(under.kind), a = /^[aeiou]/.test(kind) ? 'An ' : 'A ';
-  _plEl('ask-title').textContent = 'Ignore this ' + kind + ' here?';
-  _plEl('ask-text').textContent = a + kind + ' of about this size in this spot on ' + (cam ? displayName(cam) : _pl.ign.camera)
-    + " won't count any more: no recording and no alert because of it. Everything else still counts.";
-  _plEl('ask-care').textContent = 'Careful: a real ' + kind + ' of about this size in this spot can be ignored too, until '
-    + (under.kind === 'person' ? 'they step' : 'it moves') + " away. AnyCam can't tell them apart.";
-  _plEl('ask-yes').textContent = 'Ignore ' + kind + ' here';
-  _plEl('ask-yes').disabled = false;
-  _plEl('ask-error').textContent = '';
+  ignAskFill('pl', under.kind, _pl.ign.camera);
   _plState();
   _plEl('ask-no').focus({preventScroll: true});
   _plEl('ask-btns').scrollIntoView({block: 'nearest'});
@@ -4609,9 +4720,9 @@ function plTap(e) {
 function plIgnoreNo() { if (_pl) { _pl.ask = null; _plState(); } }
 
 // a small picture of it for the list; without one the list still works
-function _plPic(box) {
+function ignPic(v, W, H, box) {
   try {
-    const v = _plEl('video'), c = document.createElement('canvas'), W = v.videoWidth, H = v.videoHeight;
+    const c = document.createElement('canvas');
     const side = Math.max((box[2] - box[0]) * W, (box[3] - box[1]) * H) * 1.15;
     c.width = c.height = 96;
     c.getContext('2d').drawImage(v, (box[0] + box[2]) / 2 * W - side / 2, (box[1] + box[3]) / 2 * H - side / 2, side, side, 0, 0, 96, 96);
@@ -4625,11 +4736,11 @@ function _plIgnored(pl, d) {
 }
 
 async function plIgnore() {
-  const pl = _pl, ask = pl && pl.ask;
+  const pl = _pl, ask = pl && pl.ask, v = _plEl('video');
   if (!ask) return;
   _plEl('ask-yes').disabled = true;
   try {
-    const d = await ignAsk('POST', {path: pl.path, kind: ask.kind, box: ask.box, pic: _plPic(ask.box)});
+    const d = await ignAsk('POST', {path: pl.path, kind: ask.kind, box: ask.box, pic: ignPic(v, v.videoWidth, v.videoHeight, ask.box)});
     _plIgnored(pl, d);
     pl.told = {id: d.added, kind: ask.kind};
     pl.ask = null;
@@ -4654,6 +4765,128 @@ function plIgnoreList() {
   const cam = _pl && _pl.ign.camera;
   playerClose();
   if (cam) openCamSettings(cam);
+}
+
+/* 5.0.0-rc19 (C52): the same in Enhanced View. A click on a follow-box holds that moment: the
+ * picture and the box stay while the panel is open, the live video goes on underneath.
+ * The box comes from the newest frame the AI checked, so on something fast it can trail. */
+let _la = null;          // {cam, seen, can, down, ask, told, hint}
+
+const _laEl = id => document.getElementById('la-' + id);
+const _laAsking = () => !!(_la && _la.ask);
+
+// what _aiPoll has just drawn, or nothing
+function laSeen(camId, d) {
+  if (!camId) { if (_la) { _la.seen = []; _laShow(); } return; }
+  if (!_la || _la.cam !== camId) _la = {cam: camId, hint: false};
+  _la.seen = d.boxes.filter(b => b.active);
+  _la.can = d.ignore;
+  _la.hint = d.ignore && (_la.hint || _la.seen.length > 0);     // from the first box on: one can be gone in a second
+  _laShow();
+}
+
+// while the panel is open: keep the held picture in place when the screen turns
+function _laHolds() {
+  if (!_laAsking()) return false;
+  if (_ze || _la.cam !== _focusCamId) { laNo(); return false; }
+  _laDraw();
+  return true;
+}
+
+function _laDraw() {
+  const r = _zoneRect(), svg = document.getElementById('ai-svg'), b = _la.ask.box;
+  _overPicture(_laEl('still'), r);
+  _overPicture(svg, r);
+  svg.innerHTML = '<rect class="la-sel" x="' + b[0] * r.width + '" y="' + b[1] * r.height
+    + '" width="' + (b[2] - b[0]) * r.width + '" height="' + (b[3] - b[1]) * r.height + '"/>';
+}
+
+function _laShow() {
+  const la = _la || {};
+  _laEl('hint').style.display = la.hint && !la.ask && la.cam === _focusCamId ? '' : 'none';
+  _laEl('ask').style.display = la.ask ? '' : 'none';
+  _laEl('told').style.display = la.told && !la.ask ? '' : 'none';
+  if (!la.ask) _laEl('still').style.display = 'none';
+}
+
+function _laUnder(e) {
+  if (!_la || _la.ask || _ze || _la.cam !== _focusCamId || !e.target.closest('#focus-video,#focus-img')) return null;
+  const r = _zoneRect();
+  return ignUnder(_la.seen || [], e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+}
+
+// the box under the finger counts, even when it goes before the finger is up
+function laDown(e) { if (_la) _la.down = _laUnder(e); }
+
+function laOver(e) { document.getElementById('focus-overlay').classList.toggle('la-hit', !!_laUnder(e)); }
+
+function laTap(e) {
+  if (!_la || _la.ask || _ze || !e.target.closest('#focus-video,#focus-img')) return;
+  const under = _la.down || _laUnder(e);
+  _la.down = null;
+  if (!under) return;
+  if (!_la.can) { showToast("Ignore isn't used on a camera that turns.", true); return; }
+  const m = _zoneMedia(), still = _laEl('still');
+  try {
+    still.width = m.w; still.height = m.h;
+    still.getContext('2d').drawImage(m.el, 0, 0, m.w, m.h);
+  } catch (err) { /* the panel works without the held picture */ }
+  _la.ask = {...under, pic: ignPic(still, m.w, m.h, under.box)};
+  _la.told = null;
+  ignAskFill('la', under.kind, _la.cam);
+  _laEl('pic').style.display = _la.ask.pic ? '' : 'none';
+  if (_la.ask.pic) _laEl('pic').src = _la.ask.pic;
+  _laEl('ask').classList.toggle('la-right', under.box[0] + under.box[2] < 1);    // away from the box
+  _laShow();
+  _laDraw();
+  _laEl('ask-no').focus({preventScroll: true});
+}
+
+function laNo() {
+  if (!_la) return;
+  _la.ask = null;
+  _aiHide();
+}
+
+async function laIgnore() {
+  const la = _la, ask = la && la.ask;
+  if (!ask) return;
+  _laEl('ask-yes').disabled = true;
+  try {
+    const d = await ignAsk('POST', {camera: la.cam, kind: ask.kind, box: ask.box, pic: ask.pic});
+    la.told = {id: d.added, kind: ask.kind};
+  } catch (e) {
+    if (_la === la && la.ask === ask) { _laEl('ask-error').textContent = 'Not saved: ' + e.message; _laEl('ask-yes').disabled = false; }
+    return;
+  }
+  if (_la !== la) return;
+  _laEl('told-text').textContent = ignTold(ask.kind);
+  _laEl('undo').style.display = '';
+  laNo();
+}
+
+async function laUndo() {
+  const la = _la;
+  if (!la || !la.told) return;
+  try {
+    await ignAsk('DELETE', {camera: la.cam, id: la.told.id});
+    la.told = null;
+  } catch (e) { _laEl('told-text').textContent = 'Not undone: ' + e.message; }
+  if (_la === la) _laShow();
+}
+
+function laList() {
+  const cam = _la && _la.cam;
+  closeFocus();
+  if (cam && !_focusCamId) openCamSettings(cam);
+}
+
+// the line is closed, or Enhanced View is
+function laStop() {
+  if (!_la) return;
+  const asking = _la.ask;
+  Object.assign(_la, {ask: null, told: null, down: null});
+  if (asking) _aiHide(); else _laShow();
 }
 
 function _plNote(text) {
@@ -5519,6 +5752,7 @@ function cardHTML(cam) {
     + ((uncBdg + stuckBdg + upgradeBdg + hevcPlusBdg + lockedBdg)
         ? '<div class="badges">' + uncBdg + stuckBdg + upgradeBdg + hevcPlusBdg + lockedBdg + '</div>'
         : '')
+    + knownCardHTML(cam)
     + identityHTML(cam)
     + credFormHTML(cam)
     // 2.6.6: the lock sits at the right end of the button row, the card's

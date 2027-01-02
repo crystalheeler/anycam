@@ -123,6 +123,7 @@ import anycam_ai                                              # 5.0.0 (C48)
 import anycam_ai_alerts                                       # 5.0.0-rc9 (C50)
 import anycam_ai_setup
 import anycam_ignore                                          # 5.0.0 (C52)
+import anycam_known                                           # 5.0.0-rc19
 import anycam_ptz                                             # 5.0.0-rc16: cameras that turn
 from anycam_ai import (
     FRAME as AI_FRAME, FRAME_GAP_S as AI_FRAME_GAP_S, ai_awake, ai_frame, ai_live, ai_loop, ai_motion,
@@ -296,7 +297,7 @@ OUI_MAX_AGE_DAYS = 30  # re-download once a month
 # fingerprints will be submitted automatically.
 COMMUNITY_ENDPOINT = os.environ.get("ANYCAM_COMMUNITY_URL", "")
 
-CURRENT_VERSION = "5.0.0-rc18"  # must match config.yaml
+CURRENT_VERSION = "5.0.0-rc19"  # must match config.yaml
 
 INGRESS_PATH = os.environ.get("INGRESS_PATH", "").rstrip("/")
 PORT         = int(os.environ.get("INGRESS_PORT", 8099))
@@ -967,7 +968,8 @@ def _remember_removed(cam: dict) -> None:
     # from a rescan as "Credentials required".
     if _had_login(cam) or cam.get("status") != "ready":
         keep.update(status="needs_credentials", requires_credentials=True)
-    keep.update(credentials=None, user_saved=False, remembered=True)
+    keep.update(credentials=None, user_saved=False, remembered=True,
+                kept=anycam_known.kept_settings(keep["id"], cam))     # 5.0.0-rc19
     REMOVED_CAMERAS[keep["id"]] = keep
     save_removed()
 
@@ -1360,6 +1362,47 @@ def _card_order_after_parent(parent: dict, new_ids: list[str]) -> None:
     log.info(f"Card order: {len(new_keys)} channel card(s) placed after {parent.get('name') or key}")
 
 
+def _places_merged(now: list[str], before: list[str]) -> list[str]:
+    """`now`, with each key only `before` has put back after the one it followed."""
+    out, have, last = list(now), set(now), None
+    for key in before:
+        if key not in have:
+            out.insert(out.index(last) + 1 if last is not None else 0, key)
+            have.add(key)
+        last = key
+    return out
+
+
+def card_places() -> list[str]:
+    """5.0.0-rc19: the cards as the page shows them, with the removed ones in their old places."""
+    shown = [_card_key(c) for c in _cards_in_order(list(CAMERAS.values()))]
+    return _places_merged(_places_merged(list(dict.fromkeys(shown)), _card_order()),
+                          load_runtime().get("card_places") or [])
+
+
+def card_places_keep() -> None:
+    """Called before a card is removed: remember where it was. The page's order does not change."""
+    rt = load_runtime()
+    rt["card_places"] = card_places()[:CARD_ORDER_MAX]
+    save_runtime(rt)
+
+
+def cards_put_back(places: list[str], moved: dict[str, str]) -> None:
+    """Give each new card the place of its old one. moved: old card key -> new card key."""
+    global _CARD_ORDER
+    moved = {old: new for old, new in moved.items() if old in places and old != new}
+    if not moved:
+        return
+    known = {_card_key(c) for c in CAMERAS.values()} | set(_card_order())
+    order = [moved.get(k, k) for k in places if k not in moved.values()]
+    _CARD_ORDER = list(dict.fromkeys(k for k in order if k in known))[:CARD_ORDER_MAX]
+    rt = load_runtime()
+    rt["card_order"] = _CARD_ORDER
+    rt["card_places"] = order[:CARD_ORDER_MAX]
+    save_runtime(rt)
+    log.info(f"Card order: {len(moved)} restored card(s) back in their old places")
+
+
 async def api_card_order(request: web.Request) -> web.Response:
     """GET or POST /api/card_order — the saved card order, a list of card keys."""
     global _CARD_ORDER
@@ -1446,6 +1489,8 @@ async def _stop_removed(cid: str) -> None:
 async def api_delete_camera(request: web.Request) -> web.Response:
 
     cid = request.match_info["camera_id"]
+    if cid in CAMERAS:
+        card_places_keep()                      # 5.0.0-rc19
     cam = CAMERAS.pop(cid, None)
     save_cameras()
     if cam:
@@ -1898,6 +1943,7 @@ def make_app() -> web.Application:
     anycam_ai.add_ai_routes(app)                                  # 5.0.0 (C48)
     anycam_ignore.add_ignore_routes(app)                          # 5.0.0 (C52)
     anycam_ptz.add_ptz_routes(app)                                # 5.0.0-rc16
+    anycam_known.add_known_routes(app)                            # 5.0.0-rc19
     anycam_ha.add_routes(app)                                     # 4.4.0 (D10, D11)
     anycam_link.add_link_routes(app)                                   # 5.0.0-rc16 (C53)
     anycam_feed.add_feed_routes(app)                                   # 4.7.0 (C39, C40, C41)
@@ -2543,7 +2589,7 @@ async def main() -> None:
 
 
 # 3.0.0-rc1.1: give the other modules the names they take from this file.
-anycam_host.bind(globals(), anycam_motion, anycam_storage, anycam_go2rtc, anycam_probe, anycam_scan, anycam_brand, anycam_page, anycam_focus, anycam_snap, anycam_credentials, anycam_mjpeg, anycam_upload, anycam_disk, anycam_ha, anycam_feed, anycam_ai, anycam_ai_setup, anycam_ai_alerts, anycam_ignore, anycam_link, anycam_ptz)
+anycam_host.bind(globals(), anycam_motion, anycam_storage, anycam_go2rtc, anycam_probe, anycam_scan, anycam_brand, anycam_page, anycam_focus, anycam_snap, anycam_credentials, anycam_mjpeg, anycam_upload, anycam_disk, anycam_ha, anycam_feed, anycam_ai, anycam_ai_setup, anycam_ai_alerts, anycam_ignore, anycam_link, anycam_ptz, anycam_known)
 
 if __name__ == "__main__":
     asyncio.run(main())

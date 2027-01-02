@@ -130,6 +130,7 @@ Object.assign(globalThis, {
   // 4.7.0 (C39, C41): the feed light and the keyframe reading live outside the block
   _kfStart: () => {}, _kfShow: () => {}, connFocusShow: () => {},
   _zoneBusy: () => false, _focusTimer: 0,        // 4.7.2 (B117): in the focus block
+  laStop: () => {}, _laAsking: () => false, laNo: () => {},      // 5.0.0-rc19: in the player's part
   _focusLeaveStop: () => {},                     // 4.7.4 (B118): in the focus block
   _focusKeep: id => calls.keep.push(id),         // 5.0.0-rc2: in the focus block
   esc: s => String(s).replace(/</g, '&lt;'),
@@ -1748,11 +1749,49 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
         dot.includes('status-dot feed-dot fl-green') && dot.includes("event.stopPropagation();connWhy('c1')"), dot);
   check('KA2 ... before a camera is logged in it shows the setup problem, as before',
         C.statusDotHTML({id: 'c1', status: 'needs_credentials'}) === '<div class="status-dot dot-warning"></div>');
+  {
+    // 5.0.0-rc19: a camera AnyCam knows, at a new address
+    const sent = [];
+    const K = new Function('_motionEnabled', 'cameras', '__sent', "let _known = [], _knownBusy = false; const BASE = '', bar = {innerHTML: ''};"
+      + 'const document = {getElementById: () => bar, querySelectorAll: () => []}, showToast = () => {}, loadCameras = async () => {}, updateCard = c => __sent.push(c.id);'
+      + 'const fetch = async (u, o) => { __sent.push(JSON.parse(o.body)); return {ok: true, json: async () => ({restored: [], offers: []})}; };'
+      + ['esc', 'jsArg', '_knownOf', '_knownShow', 'knownHTML', 'knownCardHTML'].map(grab).join('\n') + '\n' + grab('knownAnswer').replace(/^(async )?/, 'async ')
+      + '\nreturn {bar, _knownShow, knownCardHTML, knownAnswer};')({b: true}, [{id: 'a'}, {id: 'b'}, {id: 'z'}], sent);
+    const o = {id: 'aa:bb', ip: '10.0.0.34', was: '10.0.0.17', login: true, names: ['Yard', '<b>Gate'], cameras: [], watched: true, old_cards: 0};
+    K._knownShow([o], true);
+    check('KN20 before the password: the message asks for it, with Start fresh and no Restore settings',
+          K.bar.innerHTML.includes('2 cameras found at a new address: 10.0.0.34') && K.bar.innerHTML.includes('Enter the password')
+          && K.bar.innerHTML.includes('Start fresh') && !K.bar.innerHTML.includes('>Restore settings<')
+          && K.bar.innerHTML.includes('&lt;b&gt;Gate') && K.knownCardHTML({id: 'a'}) === '', K.bar.innerHTML);
+    K._knownShow([{...o, login: false, cameras: ['a', 'b'], old_cards: 2}], true);
+    check('KN21 after it: both buttons, the old cards named, and only its cards drawn again',
+          K.bar.innerHTML.includes('>Restore settings<') && K.bar.innerHTML.includes('replaces the old cards') && sent.join() === 'a,b', sent.join());
+    check('KN22 each card says it does not record, with its own Restore; not while detection is on, not on other cards',
+          K.knownCardHTML({id: 'a'}).includes('Not recording: motion detection is off') && K.knownCardHTML({id: 'a'}).includes('>Restore<')
+          && !K.knownCardHTML({id: 'b'}).includes('Not recording') && K.knownCardHTML({id: 'b'}).includes('>Restore<')
+          && K.knownCardHTML({id: 'z'}) === '');
+    sent.length = 0;
+    await K.knownAnswer('aa:bb', 'restore', 'a'); await K.knownAnswer('aa:bb', 'restore'); await K.knownAnswer('aa:bb', 'fresh');
+    check('KN23 the buttons send one camera, all of them, or Start fresh', JSON.stringify(sent.filter(x => x.id))
+          === '[{"id":"aa:bb","action":"restore","cameras":["a"]},{"id":"aa:bb","action":"restore"},{"id":"aa:bb","action":"fresh"}]', JSON.stringify(sent));
+  }
   check('KA2 no strip while nothing is stuck', C.feedStripHTML({id: 'c1', status: 'ready'}).includes('display:none'));
   C._feedStrip.c1 = {text: 'Full-quality stream stuck since 3:21 PM', why: 'y'};
   const strip = C.feedStripHTML({id: 'c1', status: 'ready'});
   check('KA2 a stuck stream: the strip names it, and a tap tells why', !strip.includes('display:none')
         && strip.includes('Full-quality stream stuck since 3:21 PM') && strip.includes('feedStripWhy('), strip);
+  {
+    const painted = [];
+    vm.runInThisContext(grab('syncFeed').replace('updateCard(c)', '__painted.push(c.id)').replace('connFocusShow();', '')
+      .replace("document.querySelectorAll('[data-strip]')", '[]').replace("fetch(BASE + '/api/feed')", '__feed()')
+      .replace(/\bcameras\b/g, '__cams').replace('function syncFeed', 'globalThis.__sync = async function'));
+    globalThis.__painted = painted;
+    globalThis.__cams = [{id: 'm1', upgrade_missing: true}, {id: 'm2', upgrade_missing: true}, {id: 'm3'}];
+    globalThis.__feed = async () => ({json: async () => ({m1: {missing: false}, m2: {missing: true}, m3: {missing: false}})});
+    await __sync(); await __sync();
+    check('KA2b video arrived: an open page repaints that card once, and no other', painted.join() === 'm1'
+          && !__cams[0].upgrade_missing && __cams[1].upgrade_missing, painted.join());
+  }
   vm.runInThisContext('var __kfEl = {textContent: "", style: {}};\n'
     + grab('_kfShow').replace("document.getElementById('focus-kf')", '__kfEl') + '\nglobalThis.__kf = _kfShow;');
   g('__kf("Every 2 seconds")');
@@ -1932,6 +1971,82 @@ check('B92 the player asks no STUN server; hls.js comes from the add-on, on dema
   run('_pl.ign = {camera: null, share: .4, items: []}; plTap({clientX: 550, clientY: 300}); _plState()');
   check('IG8 a recording of a camera that is gone: a click only plays or pauses',
         played === 1 && doms['pl-ask'].style.display === 'none' && doms['pl-hint'].innerHTML === '');
+}
+
+// ── 5.0.0-rc19 (C52): Ignore in the live view ────────────────────────────────
+{
+  const from = page.indexOf('/* The follow-boxes:'), to = page.indexOf('/* ── Storage browser');
+  const doms = {}, sent = [], opened = [], toasts = [], timers = [];
+  let answer = {}, polled = {}, ok = true;
+  const node = id => doms[id] ??= el(id, {tagName: id === 'la-still' ? 'CANVAS' : 'DIV', querySelector: () => null,
+    setAttribute() {}, focus() {}, getContext: () => ({drawImage() {}})});
+  const ctx = vm.createContext({AI_KIND_NAME: {}, AI_IDLE_MS: 1000, AI_POLL_MS: 250, BASE: '', esc: String, URLSearchParams,
+    _aiTimer: 0, _aiStateTimer: 0, aiLoad() {}, _ze: null, _zoneShow: null, _focusCamId: 'c1', _ai: {enabled: true, boxes: true},
+    setTimeout(f) { timers.push(f); }, clearTimeout() {}, showToast: m => toasts.push(m), window: {addEventListener() {}},
+    _zoneRect: () => ({left: 100, top: 50, width: 1000, height: 500}), _zoneMedia: () => ({el: {}, w: 960, h: 480}),
+    cameras: [{id: 'c1', name: 'Porch'}], displayName: c => c.name, openCamSettings: id => opened.push(id),
+    fetch: async (u, o) => {
+      if (!o) return {ok: true, json: async () => polled};
+      sent.push([o.method, u, o.body && JSON.parse(o.body)]); return {ok, json: async () => answer}; },
+    document: {hidden: false, addEventListener() {}, getElementById: node,
+      createElement: () => ({getContext: () => ({drawImage() {}}), toDataURL: () => 'data:image/jpeg;base64,AA=='})}});
+  vm.runInContext(page.slice(from, to), ctx);
+  const run = code => vm.runInContext(code, ctx);
+  ctx.closeFocus = () => { run('laStop()'); run('_focusCamId = null'); };
+  const at = (x, y, on = true) => ({clientX: x, clientY: y, target: {closest: () => on ? {} : null}});
+  const shown = id => doms[id] && doms[id].style.display !== 'none';
+  const box = {id: 1, kind: 'person', score: .6, box: [0, .1, .1, .6], active: true};
+  polled = {fps: 7, ignore: true, boxes: [box, {...box, id: 2, box: [.5, .1, .6, .6], active: false}]};
+  await ctx._aiPoll();
+  check('IL1 a live box shows the hint', shown('la-hint') && !shown('la-ask') && doms['ai-svg'].innerHTML.includes('Person') === false
+        && doms['ai-svg'].innerHTML.includes('person 60%'));
+  ctx.laTap(at(900, 400)); ctx.laTap(at(650, 200)); ctx.laTap(at(120, 200, false));
+  check('IL1 ... a click beside it, on one that is not drawn, or on a button does nothing', !shown('la-ask'));
+  ctx.laDown(at(120, 200));
+  polled = {fps: 7, ignore: true, boxes: []};
+  await ctx._aiPoll();
+  ctx.laTap(at(120, 200));
+  check('IL2 a box that goes between finger down and up still counts', shown('la-ask') && shown('la-still') && !sent.length
+        && doms['la-ask-title'].textContent === 'Ignore this person here?' && doms['la-ask-care'].textContent.includes('a real person')
+        && doms['la-ask-text'].textContent.includes('on Porch'));
+  polled = {fps: 7, ignore: true, boxes: [{...box, box: [.7, .1, .8, .6]}]};
+  await ctx._aiPoll();
+  check('IL3 that moment stays while the panel is open', shown('la-ask') && doms['ai-svg'].innerHTML.includes('la-sel')
+        && !doms['ai-svg'].innerHTML.includes('700'));
+  ctx.laNo();
+  check('IL4 Cancel sends nothing and the live boxes come back', !sent.length && !shown('la-ask') && !shown('la-still')
+        && (await ctx._aiPoll(), doms['ai-svg'].innerHTML.includes('person 60%')));
+  ctx.laTap(at(850, 200));
+  ok = false; answer = {error: 'no room'};
+  await ctx.laIgnore();
+  check('IL5 a refusal is shown in the panel', shown('la-ask') && doms['la-ask-error'].textContent === 'Not saved: no room');
+  ok = true; answer = {camera: 'c1', share: .4, items: [], added: 'x1'};
+  await ctx.laIgnore();
+  const post = sent.at(-1);
+  check('IL6 Ignore sends the camera, the type, the box and a small picture', post[0] === 'POST' && post[2].camera === 'c1'
+        && post[2].kind === 'person' && post[2].box[0] === .7 && post[2].pic.startsWith('data:image/jpeg') && !('path' in post[2])
+        && shown('la-told') && !shown('la-ask') && doms['la-told-text'].textContent === 'Person ignored here.');
+  await ctx.laUndo();
+  check('IL7 Undo removes it', sent.at(-1)[0] === 'DELETE' && sent.at(-1)[1].includes('id=x1') && !shown('la-told'));
+  ctx.laTap(at(850, 200));
+  run('_focusCamId = "c2"');
+  const before = polled;
+  polled = {fps: 7, ignore: true, boxes: []};
+  await ctx._aiPoll();
+  check('IL8 another camera: the panel goes', !shown('la-ask') && !shown('la-hint'));
+  run('_focusCamId = "c1"');
+  polled = {...before, ignore: false};
+  await ctx._aiPoll();
+  ctx.laTap(at(850, 200));
+  check('IL9 a camera that turns: no panel, and it says why', !shown('la-ask') && toasts.length === 1 && toasts[0].includes('turns'));
+  polled = {...polled, ignore: true};
+  await ctx._aiPoll();
+  ctx.laTap(at(850, 200)); await ctx.laIgnore(); ctx.laList();
+  check('IL10 See the list closes Enhanced View and opens the camera settings', opened[0] === 'c1' && !shown('la-told'));
+  const f = page.indexOf('function ignFrom('), c2 = vm.createContext({Date});
+  vm.runInContext(page.slice(f, page.indexOf('\n}', f) + 2), c2);
+  check('IL11 the list says it came from the live view, and when', c2.ignFrom('', new Date(2027, 0, 2, 10, 5) / 1000) === 'From the live view, 10:05 AM, 1/2'
+        && c2.ignFrom('Porch-20261231-101500', 5) === 'From the 10:15 AM recording, 12/31' && c2.ignFrom('', 0) === '');
 }
 
 // ── 5.0.0-rc11: an alert's link when AnyCam was not open yet ─────────────────

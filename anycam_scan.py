@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 
 import anycam_net                                   # 4.2.0 (B92)
 import anycam_feed                                  # 4.7.0-rc3 (B114): is a camera live now
+import anycam_known                                 # 5.0.0-rc19: known cameras at a new address
 from anycam_host import H
 from camera_db import CAMERA_DB       # 3.5.0 (D2): the scan's port list
 from anycam_brand import (
@@ -916,6 +917,7 @@ async def deeper_scan_cards(ports_by_ip: dict[str, list[dict]]) -> list[str]:
     new = sorted((set(CAMERAS) | set(PENDING_CAMERAS or {})) - before)
     if new and PENDING_CAMERAS is None:
         save_cameras()
+        await anycam_known.found(new, LIVE_HOST_MACS)          # 5.0.0-rc19
     log.info(f"Deeper Scan on {len(hosts)} chosen host(s): {len(new)} new card(s)")
     return new
 
@@ -1121,6 +1123,7 @@ def _scan_restore_removed(ip: str, saved: dict,
                      f"closed, card not given back")
             continue
         card = json.loads(json.dumps(c))
+        card.pop("kept", None)          # 5.0.0-rc19: only for a new address
         _publish_scan_card(card)
         out.append(card)
     return out
@@ -2476,6 +2479,10 @@ async def run_scan() -> None:
         if SCAN_CANCELLED:
             _scan_give_back(dropped)
         save_cameras()
+        # 5.0.0-rc19: ask about the cameras AnyCam knows from another address
+        known_ips = {c.get("ip") for c in saved.values()}
+        await anycam_known.found([cid for cid in (PENDING_CAMERAS or {}) if cid in CAMERAS
+                                  and CAMERAS[cid].get("ip") not in known_ips], LIVE_HOST_MACS)
         prog.finish(save=not SCAN_CANCELLED)
         ready = sum(1 for c in CAMERAS.values() if c.get("status") == "ready")
         SCAN_STATE.update(

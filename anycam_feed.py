@@ -42,7 +42,8 @@ import anycam_probe                                 # 4.7.0-rc6 (C43)
 log = logging.getLogger("anycam")
 
 # Taken from camera_discovery.py at start-up (anycam_host.bind).
-NEEDS = ('CAMERAS', 'CFG_FEED_ALERT', 'CFG_FEED_PUSH', 'DATA_DIR', 'decrypt_creds', 'ha_event')
+NEEDS = ('CAMERAS', 'CFG_FEED_ALERT', 'CFG_FEED_PUSH', 'DATA_DIR', '_SNAP', 'decrypt_creds', 'ha_event',
+         'save_cameras')
 
 # ── Is there video (C39) ──────────────────────────────────────────────────────────
 CHECK_S = 1.0            # go2rtc's counters are read this often
@@ -131,6 +132,18 @@ def alert_choice(camera_id: str) -> str:
     """The camera's own choice: "global", "off" or a key of ALERT_CHOICES."""
     _alerts_load()
     return _ALERTS.get(camera_id, "global")
+
+
+def set_alert(camera_id: str, choice: str) -> None:
+    """Save the camera's own choice. Blocking (small file)."""
+    _alerts_load()
+    if choice == alert_choice(camera_id):
+        return
+    if choice == "global":
+        _ALERTS.pop(camera_id, None)
+    else:
+        _ALERTS[camera_id] = choice
+    _alerts_save()
 
 
 def alert_after_s(camera_id: str) -> int | None:
@@ -243,6 +256,25 @@ def receiving(camera_id: str, now: float | None = None) -> bool:
                for ss in st["streams"].values())
 
 
+def _found_again(camera_id: str, camera: dict) -> None:
+    """5.0.0-rc19: a card that says "Not found after upgrade" gets video: it is there."""
+    camera.pop("upgrade_missing", None)
+    camera.pop("upgrade_missing_version", None)
+    log.info(f"FEED [{camera_id}]: video arrives, so the card no longer says Not found after upgrade")
+    try:
+        save_cameras()
+    except OSError as ex:
+        log.warning(f"FEED [{camera_id}]: could not save that: {ex}")
+
+
+def _never_came(camera_id: str, camera: dict, now: float) -> bool:
+    """5.0.0-rc19: go2rtc could not start any of the camera's streams, and the camera
+    does not answer: it was off before AnyCam started."""
+    return (bool(anycam_link.link(camera.get("ip") or "", now).get("silent"))
+            and any(name in anycam_go2rtc._PREWARM_FAILING
+                    for name in anycam_go2rtc._prewarm_sources(camera_id, camera)))
+
+
 def feed_step(streams: dict, now: float, now_mono: float | None = None) -> None:
     """One read of go2rtc's streams: update every camera's feed state."""
     now_mono = time.monotonic() if now_mono is None else now_mono
@@ -254,9 +286,18 @@ def feed_step(streams: dict, now: float, now_mono: float | None = None) -> None:
         st = _FEED.setdefault(camera_id, {"streams": {},
                                           "down_since": None, "alerted": False,
                                           "watched": False, "paused": "",
+                                          "seen": False, "pictures": None,
                                           "rec": {"down": None, "no_sound": None}})
         _watch_recording(camera_id, st, now)
         st["paused"] = _paused_why(camera_id, now_mono)
+        camera = CAMERAS[camera_id]
+        arrives = False
+        if camera.get("upgrade_missing"):           # also a camera that go2rtc does not hold
+            pictures = (_SNAP.get(camera_id) or {}).get("frame_count") or 0
+            arrives = st["pictures"] is not None and pictures > st["pictures"]
+            st["pictures"] = pictures
+        else:
+            st["pictures"] = None
         names = by_cam.get(camera_id, [])
         st["watched"] = bool(names)
         for name in [n for n in st["streams"] if n not in names]:
@@ -278,14 +319,18 @@ def feed_step(streams: dict, now: float, now_mono: float | None = None) -> None:
             ss["ids"] = ids or ss["ids"]
             if b > ss["bytes"]:
                 ss["bytes"], ss["last"] = b, now
+                st["seen"] = arrives = True
                 if st["down_since"] is not None:
                     st["came_back"] = (st["down_since"], now)
                     st["down_since"] = None
+        if arrives and camera.get("upgrade_missing"):
+            _found_again(camera_id, camera)
         if st["streams"] and st["down_since"] is None:
             newest = max(s["last"] for s in st["streams"].values())
             if now - newest >= RED_AFTER_S:
                 st["down_since"] = newest
-        elif st["paused"] and st["down_since"] is None and not st["streams"]:
+        elif st["down_since"] is None and not st["streams"] and (
+                st["paused"] or _never_came(camera_id, camera, now)):
             st["down_since"] = now
 
 
@@ -321,8 +366,9 @@ def feed_strip(camera_id: str, now: float | None = None) -> dict | None:
     sound of a camera that has had real sound is missing; else None."""
     now = time.time() if now is None else now
     st = _FEED.get(camera_id)
-    if not st:
-        return None
+    camera = CAMERAS.get(camera_id) or {}
+    if not st or camera.get("status") != "ready" or camera.get("upgrade_missing"):
+        return None                                 # its card says so already: not found, no password
     rec = st["rec"]
     if st["down_since"] is not None and now - st["down_since"] >= STUCK_S:
         return {"text": f"No video since {_since(st['down_since'], now)}",
@@ -330,6 +376,10 @@ def feed_strip(camera_id: str, now: float | None = None) -> dict | None:
                        + (f": {st['paused']}" if st["paused"] else ". AnyCam keeps trying")
                        + ". The card and Enhanced View may show no picture, and movement may be missed."}
     if rec["down"] and now - rec["down"] >= STUCK_S:
+        # No pre-warm, so no down_since, but the whole camera is gone, not one stream.
+        if anycam_link.link(camera.get("ip") or "", now).get("silent") and not receiving(camera_id, now):
+            return {"text": f"No video since {_since(rec['down'], now)}",
+                    "why": "The camera does not answer: it may be off or disconnected. AnyCam keeps trying."}
         return {"text": f"Full-quality stream stuck since {_since(rec['down'], now)}",
                 "why": "The stream AnyCam records from does not start again. AnyCam keeps trying. "
                        "Until then recordings lack the seconds before the movement, and some may fail."}
@@ -397,7 +447,8 @@ async def feed_alerts(now: float) -> None:
         if after is None or now - down < after:
             continue
         st["alerted"] = True
-        why = f" ({st['paused']})" if st["paused"] else ""
+        why = st["paused"] or ("" if st["seen"] else "it has not answered since AnyCam started")
+        why = f" ({why})" if why else ""
         log.warning(f"FEED [{camera_id}]: no video for {duration_text(now - down)} "
                     f"(alert after {duration_text(after)}){why}")
         await _alert_send(camera_id, f"AnyCam: {_name(camera_id)} lost its video",
@@ -657,10 +708,12 @@ def kf_status(name: str) -> dict:
 
 # ── The page's API ───────────────────────────────────────────────────────────
 async def api_feed_all(request: web.Request) -> web.Response:
-    """GET /api/feed: the strip on each camera's card, and AnyCam's connection to the camera."""
+    """GET /api/feed: the strip on each camera's card, AnyCam's connection to the camera, and
+    whether the card still says Not found after upgrade."""
     now = time.time()
     return web.json_response({cid: {"strip": feed_strip(cid, now),
-                                    "link": anycam_link.link(cam.get("ip") or "", now)}
+                                    "link": anycam_link.link(cam.get("ip") or "", now),
+                                    "missing": bool(cam.get("upgrade_missing"))}
                               for cid, cam in list(CAMERAS.items())})
 
 
@@ -685,13 +738,8 @@ async def api_feed_settings(request: web.Request) -> web.Response:
         choice = str((body or {}).get("alert", ""))
         if choice not in ("global", "off", *ALERT_CHOICES):
             return web.json_response({"error": "unknown choice"}, status=400)
-        await asyncio.to_thread(_alerts_load)
-        if choice == "global":
-            _ALERTS.pop(camera_id, None)
-        else:
-            _ALERTS[camera_id] = choice
         try:
-            await asyncio.to_thread(_alerts_save)
+            await asyncio.to_thread(set_alert, camera_id, choice)
         except OSError as ex:
             return web.json_response({"error": f"could not save: {ex}"}, status=500)
         after = alert_after_s(camera_id)

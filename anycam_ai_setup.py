@@ -41,8 +41,11 @@ CONFIDENCE = {"animal": 20, "carried": 50, "electronics": 50, "person": 35, "spo
 # 5.0.0-rc18 (CrystalHeeler, 2027-01-02): the same percentage means something else in each
 # model, so each keeps its own set. Where a model starts when it has none yet; the other
 # kinds start at what is set now
-CONFIDENCE_START = {"nanodet-trained-custom": {"person": 50, "vehicle": 50},
-                    "libreyolo-trained-custom": {"person": 65, "vehicle": 65}}
+CONFIDENCE_START = {"nanodet-trained-public": {"person": 55, "vehicle": 50},
+                    "nanodet-trained-custom": {"person": 50, "vehicle": 50},
+                    "nanodet-trained-custom-2": {"person": 50, "vehicle": 50},
+                    "libreyolo-trained-custom": {"person": 65, "vehicle": 65},
+                    "libreyolo-trained-custom-2": {"person": 65, "vehicle": 65}}
 CONFIDENCE_RANGE = (20, 90)          # the models' finds under 20% never reach AnyCam
 DEFAULTS = {"enabled": False, "model": "nanodet-320", "objects": ["animal", "person", "vehicle"],
             "save_raw": True, "boxes": False, "small_motion": True, "confidence": CONFIDENCE,
@@ -74,6 +77,10 @@ _YOLOX = ("https://github.com/crystalheeler/anycam/releases/download/model-yolox
           "4b7c63a2ba2e20e16b9f9eb150ef2e855d4881fac1af862f254612b8486af880", 9417061)
 _LIBRE = ("https://github.com/crystalheeler/anycam/releases/download/model-libreyolo26n/libreyolo26n_ncnn.zip",
           "90b77f420a557fa5d4b510f3da4aebd8808f18ea7f24dde1e57926e0f25c8459", 6343905)
+# 5.0.0-rc19: NanoDet 320 trained further on public pictures
+_NANODET_PUBLIC = ("https://github.com/crystalheeler/anycam/releases/download/model-nanodet-trained-public/"
+                   "nanodet_trained_public_ncnn.zip",
+                   "b316022378f6cc92ae4759bd354895804f8eba394dcdc59ccf0e0e884bd35fcf", 2222289)
 # Models the user trained: <file>.param and <file>.bin, in the add-on's own config folder.
 # It survives updates, and no recording upload reads it.
 OWN_DIR = Path(os.environ.get("ANYCAM_MODEL_DIR", "/config/ai-models"))
@@ -82,9 +89,17 @@ OWN_DIR = Path(os.environ.get("ANYCAM_MODEL_DIR", "/config/ai-models"))
 MODELS = {
     "nanodet-320": {"name": "NanoDet 320", "note": "Fastest. Recommended.", "file": "nanodet",
                     "kind": "nanodet", "size": (320, 192), "processes": 3, "threads": 1, "get": _NANODET},
+    "nanodet-trained-public": {"name": "NanoDet-trained-public",
+                               "note": "NanoDet 320, trained further on public pictures.",
+                               "file": "nanodet-trained-public", "kind": "nanodet", "size": (320, 192), "processes": 3,
+                               "threads": 1, "get": _NANODET_PUBLIC},
     "nanodet-trained-custom": {"name": "NanoDet-trained-custom", "note": "NanoDet 320, trained on your own recordings.",
                             "file": "nanodet-trained-custom", "kind": "nanodet", "size": (320, 192), "processes": 3,
                             "threads": 1, "get": None},
+    "nanodet-trained-custom-2": {"name": "NanoDet-trained-custom-2",
+                                 "note": "NanoDet 320, trained on your own recordings, second version.",
+                                 "file": "nanodet-trained-custom-2", "kind": "nanodet", "size": (320, 192),
+                                 "processes": 3, "threads": 1, "get": None},
     "libreyolo26n": {"name": "LibreYOLO26 Nano", "note": "A newer model. Its speed on a Raspberry Pi is not measured yet.",
                      "file": "libreyolo26n", "kind": "libreyolo", "size": (320, 192), "processes": 3, "threads": 1,
                      "get": _LIBRE},
@@ -93,6 +108,11 @@ MODELS = {
                                      "is not measured yet.",
                              "file": "libreyolo-trained-custom", "kind": "libreyolo", "size": (320, 192), "processes": 3,
                              "threads": 1, "get": None},
+    "libreyolo-trained-custom-2": {"name": "LibreYOLO-trained-custom-2",
+                                   "note": "LibreYOLO26 Nano, trained on your own recordings, second version. Its "
+                                           "speed on a Raspberry Pi is not measured yet.",
+                                   "file": "libreyolo-trained-custom-2", "kind": "libreyolo", "size": (320, 192),
+                                   "processes": 3, "threads": 1, "get": None},
     "nanodet-416": {"name": "NanoDet 416", "note": "The same model at a higher resolution. Slower.",
                     "file": "nanodet", "kind": "nanodet", "size": (416, 224), "processes": 3, "threads": 1,
                     "get": _NANODET},

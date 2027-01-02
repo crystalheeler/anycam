@@ -1427,10 +1427,12 @@ async def api_ai_camera(request: web.Request) -> web.Response:
     cam, now = _CAMS.get(request.match_info["camera_id"]), time.monotonic()
     if not (setup.on() and setup.SETTINGS["boxes"] and cam):
         return web.json_response({"off": True})
-    a = cam["awake"]
-    return web.json_response({"fps": _rate(cam, now), "boxes": [
+    a, camera_id = cam["awake"], request.match_info["camera_id"]
+    # 5.0.0-rc19: a box goes at once when it is ignored; "ignore": can it be, on this camera?
+    return web.json_response({"fps": _rate(cam, now), "ignore": camera_id not in anycam_zones.RESTING, "boxes": [
         {"id": k.id, "kind": k.kind, "score": round(k.score, 2), "box": [round(v, 4) for v in k.box],
-         "active": _active(k, now)} for k in (a["tracker"].tracks if a else []) if now - k.shown <= GONE_S]})
+         "active": _active(k, now)} for k in (a["tracker"].tracks if a else [])
+        if now - k.shown <= GONE_S and anycam_ignore.left(camera_id, [[k.kind, k.score, *k.box]])]})
 
 
 def add_ai_routes(app: web.Application) -> None:

@@ -340,13 +340,13 @@ header h1{{font-size:1rem;font-weight:700;display:flex;align-items:center;gap:8p
 #pl-hint{{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;min-height:40px;padding:2px 14px;background:#13151b;font-size:.84rem}}
 #pl-hint button{{background:none;border:0;color:#a9c3ff;font-size:.84rem;font-weight:650;min-height:36px;text-decoration:underline;cursor:pointer}}
 #pl-ask{{padding:10px 14px 0;font-size:.86rem;line-height:1.45}}
-#pl-ask-title{{font-size:.98rem}}
+#pl-ask-title,#la-ask-title{{font-size:.98rem}}
 /* the warning is in view with the buttons: a smaller picture, and beside it on a phone held sideways */
 #pl-box.pl-asking{{max-width:max(280px,min(1280px,calc((100dvh - 300px)*var(--ar))))}}
 @media (max-height:560px) and (min-width:560px){{#pl-box.pl-asking{{max-width:none;display:grid;grid-template-columns:2fr 3fr;align-items:start}}.pl-asking #pl-top{{grid-column:1/-1}}}}
-#pl-ask-care{{color:#ffc08f;border:1px solid var(--orange);border-radius:8px;padding:6px 10px;margin-top:8px}}
-#pl-ask-btns{{position:sticky;bottom:0;background:var(--surface);display:flex;justify-content:flex-end;gap:8px;padding:6px 0 12px}}
-#pl-ask-btns .btn{{min-height:40px}}
+#pl-ask-care,#la-ask-care{{color:#ffc08f;border:1px solid var(--orange);border-radius:8px;padding:6px 10px;margin-top:8px}}
+#pl-ask-btns,#la-ask-btns{{position:sticky;bottom:0;background:var(--surface);display:flex;justify-content:flex-end;gap:8px;padding:6px 0 12px}}
+#pl-ask-btns .btn,#la-ask-btns .btn{{min-height:40px}}
 #pl-vid video.pl-hit{{cursor:pointer}}
 .pl-b.pl-sel{{stroke:#fff;fill:rgba(245,148,74,.2)}}
 .ign{{display:grid;grid-template-columns:48px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:54px}}
@@ -526,9 +526,28 @@ header h1{{cursor:pointer}}
 .ai-cam{{display:flex;justify-content:space-between;gap:10px;font-size:.78rem;padding:3px 0}}
 .ai-cam span:last-child{{color:var(--text-dim);text-align:right}}
 #ai-svg{{position:fixed;z-index:9001;pointer-events:none}}
+/* 5.0.0-rc19 (C52): Ignore in the live view */
+#la-still{{position:fixed;z-index:9001;pointer-events:none}}
+#focus-overlay.la-hit #focus-video,#focus-overlay.la-hit #focus-img{{cursor:pointer}}
+#ai-svg rect.la-sel{{stroke:#fff;stroke-width:3;fill:rgba(245,148,74,.2)}}
+#la-hint{{position:fixed;left:14px;top:13px;top:calc(13px + env(safe-area-inset-top));max-width:calc(100vw - 260px);z-index:9002;color:#ddd;font-size:.8rem;text-shadow:0 0 4px #000;pointer-events:none}}
+#la-ask,#la-told{{left:10px;bottom:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:9003;width:min(440px,calc(100vw - 20px));background:var(--surface);border:1px solid var(--border);border-radius:12px;font-size:.86rem;line-height:1.45}}
+#la-ask{{position:fixed;max-height:calc(100dvh - 20px);overflow:auto;padding:12px 14px 0}}
+#la-ask.la-right{{left:auto;right:10px}}
+#la-row{{display:flex;gap:12px;align-items:flex-start}}#la-row>div{{min-width:0}}
+#la-pic{{width:72px;height:72px;border-radius:6px;flex-shrink:0;background:#2b2f3d}}
+#la-told{{position:fixed;display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;padding:4px 14px}}
+#la-told button{{background:none;border:0;color:#a9c3ff;font-weight:650;min-height:40px;text-decoration:underline;cursor:pointer}}
+#la-told .la-x{{margin-left:auto;text-decoration:none;min-width:40px;color:var(--text)}}
 #ai-svg rect{{fill:none;stroke-width:2;stroke:#c792ea}}
 #ai-svg .ai-person{{stroke:#ffd34d}}#ai-svg .ai-animal{{stroke:#4cd964}}#ai-svg .ai-vehicle{{stroke:#4f8ef7}}
 #ai-svg text{{fill:#fff;font-size:13px;paint-order:stroke;stroke:#000;stroke-width:3px}}
+/* 5.0.0-rc19: a camera AnyCam knows, at a new address: the message above the cards, and the line on each card */
+.known{{margin:14px 18px 0;padding:12px 14px;background:var(--surface);border:1px solid var(--orange);border-radius:var(--radius);font-size:.88rem;line-height:1.45;overflow-wrap:anywhere}}
+.known b{{display:block;margin-bottom:2px}}
+.known p{{color:var(--text-dim);margin:0 0 4px}}
+.known-btns{{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}}
+.known-card{{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:6px 12px;color:var(--orange);font-size:.78rem}}
 #ai-over-bar,#ai-miss-bar{{padding:8px 16px;background:var(--surface);border-bottom:1px solid var(--orange);color:var(--orange);font-size:.82rem}}
 .nc-modal-inner{{width:min(460px,94vw)}}
 .nc-subtitle{{font-size:.82rem;color:var(--text-dim);margin-top:-4px}}
@@ -632,6 +651,7 @@ header h1{{cursor:pointer}}
 </div>
 
 <div class="view active" id="cameras-view">
+  <div id="known-bar" role="status"></div>  <!-- 5.0.0-rc19: cameras AnyCam knows, at a new address -->
   <div id="cam-grid">
     <div id="empty-state">
       <svg width="60" height="60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -780,7 +800,7 @@ header h1{{cursor:pointer}}
         <span class="cog-gap"></span>
         <button class="btn btn-ghost btn-sm" id="cs-ign-show" style="display:none" aria-expanded="false" onclick="csIgnShow()">Show on picture</button></div>
       <div class="cog-b">
-        <div class="cog-help" id="cs-h-i" style="display:none">What you chose to ignore in a recording. That type, at about
+        <div class="cog-help" id="cs-h-i" style="display:none">What you chose to ignore. That type, at about
           that size and in that spot, doesn't count on this camera. A real person there can be ignored too. Remove
           works at once.</div>
         <div class="cs-help" id="cs-turns-i" style="display:none">Not used while "This camera turns" is on.</div>
@@ -1080,7 +1100,7 @@ header h1{{cursor:pointer}}
 </div>
 
 <!-- ── Focus / full-screen enhanced view overlay ──────────────────────────── -->
-<div id="focus-overlay" style="display:none">
+<div id="focus-overlay" style="display:none" onpointerdown="laDown(event)" onclick="laTap(event)" onmousemove="laOver(event)">
   <button id="focus-close" onclick="closeFocus()" title="Exit enhanced view (Esc)">&#x2715;</button>
   <span id="focus-feed-label" style="display:none" onclick="connWhy(_focusCamId)">Connection stability</span>
   <span id="focus-feed-light" data-conn class="feed-light fl-grey" style="display:none" role="img" aria-label="Connection"
@@ -1098,7 +1118,18 @@ header h1{{cursor:pointer}}
   <!-- 3.4.0 (C17): detection zones -->
   <canvas id="zone-still" style="display:none"></canvas>
   <svg id="zone-svg" style="display:none" xmlns="http://www.w3.org/2000/svg"></svg>
+  <!-- 5.0.0-rc19 (C52): a click on a follow-box -->
+  <canvas id="la-still" style="display:none"></canvas>
   <svg id="ai-svg" style="display:none" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="la-hint" style="display:none">Click a wrong box to ignore it.</div>
+  <div id="la-ask" role="alertdialog" aria-labelledby="la-ask-title" aria-describedby="la-ask-text la-ask-care" style="display:none">
+    <div id="la-row"><img id="la-pic" alt=""><div><b id="la-ask-title"></b><div id="la-ask-text"></div></div></div>
+    <div id="la-ask-care"></div><div class="cs-error" id="la-ask-error"></div>
+    <div id="la-ask-btns"><button class="btn btn-ghost" id="la-ask-no" onclick="laNo()">Cancel</button>
+      <button class="btn btn-primary" id="la-ask-yes" onclick="laIgnore()"></button></div></div>
+  <div id="la-told" role="status" style="display:none"><span id="la-told-text"></span>
+    <button id="la-undo" onclick="laUndo()">Undo</button><button onclick="laList()">See the list</button>
+    <button class="la-x" onclick="laStop()" aria-label="Close">✕</button></div>
   <div id="zone-panel" style="display:none">
     <div class="zp-head" id="zone-head" onpointerdown="zonePanelDragStart(event)" title="Drag to move">
       <span class="zp-title">Detection zones</span>

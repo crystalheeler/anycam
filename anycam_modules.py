@@ -13,4 +13,4 @@ MODULES = ["camera_discovery.py", "camera_db.py", "page_script.py",
            "anycam_disk.py", "anycam_ha.py", "anycam_feed.py", "anycam_ai.py",
            "anycam_ai_setup.py", "anycam_ai_worker.py", "anycam_tracker.py",
            "anycam_ai_alerts.py", "anycam_boxes.py", "anycam_ignore.py",
-           "anycam_link.py", "anycam_ptz.py"]
+           "anycam_link.py", "anycam_ptz.py", "anycam_known.py"]

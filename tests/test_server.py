@@ -8648,19 +8648,26 @@ async def test_500():
         listed = lambda: [m["id"] for m in L.ai_state()["models"]]
         before, refused = listed(), await L.api_ai(ask({"model": "nanodet-trained-custom", "download": True}))
         check("LA27 a model the user trained is not in the menu and cannot be chosen without its files",
-              before == ["nanodet-320", "libreyolo26n", "nanodet-416", "yolox-tiny"] and refused.status == 400
+              before == ["nanodet-320", "nanodet-trained-public", "libreyolo26n", "nanodet-416", "yolox-tiny"]
+              and refused.status == 400
               and S.SETTINGS["model"] == "nanodet-320" and S.DOWNLOAD["state"] != "downloading", str(before))
         S.OWN_DIR.mkdir()
-        for name in ("nanodet-trained-custom", "libreyolo-trained-custom"):
+        own = ("nanodet-trained-custom", "nanodet-trained-custom-2", "libreyolo-trained-custom",
+               "libreyolo-trained-custom-2")
+        for name in own:
             (S.OWN_DIR / f"{name}.param").write_text("x")
         half = listed()
-        for name in ("nanodet-trained-custom", "libreyolo-trained-custom"):
+        for name in own[::2]:                    # the first versions alone, as since 5.0.0-rc18
+            (S.OWN_DIR / f"{name}.bin").write_text("x")
+        first = listed()
+        for name in own[1::2]:
             (S.OWN_DIR / f"{name}.bin").write_text("x")
         check("LA27 ... with both files it is, in order, and needs no download", half == before and listed() == [
-              "nanodet-320", "nanodet-trained-custom", "libreyolo26n", "libreyolo-trained-custom", "nanodet-416", "yolox-tiny"]
+              "nanodet-320", "nanodet-trained-public", *own[:2], "libreyolo26n", *own[2:], "nanodet-416", "yolox-tiny"]
+              and first == [m for m in listed() if not m.endswith("-2")]
               and S.installed("nanodet-trained-custom") and S.download_mb("libreyolo-trained-custom") == 0, str(listed()))
         check("LA27 ... no address, name or digest of a trained model is in AnyCam",
-              all(keep_models[m]["get"] is None for m in ("nanodet-trained-custom", "libreyolo-trained-custom")))
+              all(keep_models[m]["get"] is None for m in own))
         kept_file = S._file().read_text(encoding="utf-8")
         mine = {"animal": 30, "carried": 31, "electronics": 32, "person": 41, "sports": 21, "vehicle": 42}
         S._file().write_text(json.dumps({"enabled": True, "model": "nanodet-320", "objects": ["person"], "save_raw": False,
@@ -8672,8 +8679,17 @@ async def test_500():
                   "enabled": True, "model": "nanodet-320", "objects": ["person"], "save_raw": False, "boxes": True,
                   "small_motion": False, "confidence": mine, "alerts": ["person"], "alert_push": False}
               and S.SETTINGS["confidences"] == {**dict.fromkeys(S.MODELS, mine),
-                  "nanodet-trained-custom": {**mine, "person": 50, "vehicle": 50},
-                  "libreyolo-trained-custom": {**mine, "person": 65, "vehicle": 65}}, str(S.SETTINGS))
+                  **{m: {**mine, **S.CONFIDENCE_START[m]} for m in ("nanodet-trained-public", *own)}}
+              and [S.CONFIDENCE_START[m]["person"] for m in own] == [50, 50, 65, 65], str(S.SETTINGS))
+        S._file().write_text(json.dumps({**S.SETTINGS, "confidences": {"nanodet-320": mine, "nanodet-trained-custom":
+                                         {**mine, "person": 40, "vehicle": 40}}}), encoding="utf-8")
+        S.load()
+        check("LA27 5.0.0-rc19: the models new since 5.0.0-rc18 get their start, and no set that was there changes",
+              S.SETTINGS["confidences"]["nanodet-trained-custom"] == {**mine, "person": 40, "vehicle": 40}
+              and S.SETTINGS["confidences"]["nanodet-trained-custom-2"] == {**mine, "person": 50, "vehicle": 50}
+              and S.SETTINGS["confidences"]["nanodet-320"] == S.SETTINGS["confidence"] == mine, str(S.SETTINGS))
+        S.save({"model": "nanodet-trained-custom", "confidence": {"person": 50, "vehicle": 50}})
+        S.save({"model": "nanodet-320"})
         seen = []
         for body in ({"model": "nanodet-trained-custom"}, {"confidence": {"vehicle": 55}}, {"model": "libreyolo-trained-custom"},
                      {"confidence": {"person": 70, "animal": 19}}, {"model": "nanodet-trained-custom"}, {"model": "nanodet-320"}):
@@ -9819,6 +9835,52 @@ async def test_500_ignore():
               live("i1", flag) == 0 and live("i2", flag) == 1, str(events))
         walk = [.4, .3, .5, .8]
         check("IG14 ... a person elsewhere on that camera still counts", live("i1", walk) == 1, str(events))
+        # 5.0.0-rc19: what Enhanced View is told
+        was_boxes = S.SETTINGS["boxes"], S.SETTINGS["enabled"]
+        S.SETTINGS.update(boxes=True, enabled=True)
+        on_was, S.on = S.on, lambda: True
+
+        async def boxes(cid, items):
+            """The live boxes of a person at the flag and one walking, with these things ignored since."""
+            kept_items = I.IGNORED.pop(cid, None)
+            ready, L.ai_ready = L.ai_ready, lambda: True
+            M._MOTION[cid] = {**M._motion_state(cid), "enabled": True, "recording": False}
+            L._CAMS.pop(cid, None)
+            now = time.monotonic() - 1.2
+            for n in range(12):
+                L._cam(cid)["ring"].append((now - 1.2 + n * .1, bytes(L.FRAME_BYTES), n))
+            try:
+                L.ai_motion(cid, M._MOTION[cid], now)
+            finally:
+                L.ai_ready = ready
+            for n in range(8):
+                L.judged(cid, L._cam(cid)["awake"], now + n * .15,
+                         [["person", .9, *wave(n, flag)], ["person", .9, *wave(n, walk)]], L.WHOLE)
+            if items:
+                I.IGNORED[cid] = items
+            try:
+                return await (await client.get(f"/api/cameras/{cid}/ai")).json()
+            finally:
+                L._sleep(cid, "test")
+                I.IGNORED.pop(cid, None)
+                if kept_items:
+                    I.IGNORED[cid] = kept_items
+        every, some = await boxes("i1", None), await boxes("i1", [I.clean_ignored({"kind": "person", "box": flag})])
+        check("IG21 Enhanced View: a box goes at once when it is ignored, the other stays",
+              len(every["boxes"]) == 2 and every["ignore"] is True and [b["box"][0] for b in some["boxes"]] == [.4], str((every, some)))
+        rest = sys.modules["anycam_zones"].RESTING
+        rest.add("i1")
+        try:
+            check("IG21 ... a camera that turns says Ignore is not used", (await boxes("i1", None))["ignore"] is False)
+        finally:
+            rest.discard("i1")
+            S.on = on_was
+            S.SETTINGS.update(boxes=was_boxes[0], enabled=was_boxes[1])
+        live_one = await call("POST", {"camera": "i2", "kind": "person", "box": far, "pic": pic})
+        check("IG22 ignored from the live view: by the camera, without a recording", live_one[0] == 200
+              and live_one[1]["items"][0]["rec"] == "" and live_one[1]["items"][0]["pic"] == pic
+              and live_one[1]["items"][0]["at"] > 0, str(live_one)[:200])
+        await call("DELETE", camera="i2", id=live_one[1]["added"])
         pictures = [I.left("i1", [find("person", wave(n, flag))]) for n in range(6)]
         plain = [[find("person", wave(n, flag))] for n in range(6)]
         check("IG15 a recording looked through later: no name from it",
@@ -9826,7 +9888,7 @@ async def test_500_ignore():
               and L.recognized(plain, None, ["person"], S.start_scores()) == ["person"])
         src = Path(L.__file__).read_text(encoding="utf-8")
         check("IG15 ... every place that feeds the tracker leaves out what is ignored",
-              src.count("anycam_ignore.left(") == 3)
+              src.count("anycam_ignore.left(") == 4)       # the fourth: the live boxes
 
         # a restart, a copy of the settings, and back
         I.IGNORED.clear()
@@ -9852,6 +9914,7 @@ async def test_500_ignore():
         full = await call("POST", {"camera": "i1", "kind": "person", "box": far})
         check("IG20 a full list says so", full[0] == 409 and len(I.IGNORED["i1"]) == I.MOST, str(full)[:200])
     finally:
+        await cd._stop_removed("i1")                # IG19 armed it: its ffmpeg would be counted by the next tests
         if client:
             await client.close()
         L.ha_event, M._motion_begin = was[:2]
@@ -10609,6 +10672,7 @@ async def test_link():
         # the recording stream, and the strip
         F._FEED.clear(); G._PRELOADS.clear(); M._MOTION.clear()
         G._PRELOADS["s1"] = "l1"
+        L._HOSTS.clear()                            # the connection is not what is tested here
         ms = M._motion_state("l1"); ms.update(enabled=True, buf_task=object(), buffer_live=True)
         n = [0]
         def step(at, video=True):
@@ -10636,8 +10700,94 @@ async def test_link():
         check("LK8 no video at all: the strip after a minute", seen[-1] == "No video since 3:22 PM", seen[-1])
         check("LK8 ... the feed lost alert's clock starts at the last video, as before",
               F._FEED["l1"]["down_since"] == noon + 77)
+
+        # a camera that is off since before AnyCam started: go2rtc never gets a stream of it
+        def off(seconds=70, silent=True, **camera):
+            F._FEED.clear(); G._PRELOADS.clear(); L._HOSTS.clear()
+            ms.update(buffer_live=False, sound=None)
+            cd.CAMERAS["l1"] = {"id": "l1", "name": "Porch", "ip": ip, "status": "ready", **camera}
+            for i in range(seconds):
+                F.feed_step({}, noon + i)
+            h = L._HOSTS.setdefault(ip, L._host())
+            h["since"] = h["tried"] = noon + seconds - 20
+            h["tries"].append(None if silent else 20.0)
+            return F.feed_strip("l1", noon + seconds)
+        check("LK12 not found after an upgrade: no strip", off(upgrade_missing=True) is None)
+        check("LK12 ... nor on a camera that waits for its password", off(status="needs_credentials") is None)
+        check("LK12 ... kept with Keep (may be offline), or a start without an upgrade: no video, not stuck",
+              (off() or {}).get("text") == "No video since 3:21 PM", str(off()))
+        check("LK12 ... nothing in the first minute", off(50) is None)
+        check("LK12 the camera answers and only its stream does not start: stuck, as before",
+              (off(silent=False) or {}).get("text") == "Full-quality stream stuck since 3:21 PM", str(off(silent=False)))
+        off(); G._PRELOADS["s1"] = "l1"
+        for i in range(3): step(noon + 70 + i)
+        check("LK12 a camera that loses pings but sends its small stream: stuck, as before",
+              F.feed_strip("l1", noon + 73)["text"] == "Full-quality stream stuck since 3:21 PM")
+        ms["buffer_live"] = True
+        check("LK12 the camera is back: no strip", step(noon + 74) == "")
+
+        # LK13 "Not found after upgrade" goes when video arrives
+        kept, cd.save_cameras, F.save_cameras = (cd.save_cameras, F.save_cameras), None, lambda: saves.append(1)
+        saves = []
+        try:
+            off(upgrade_missing=True); G._PRELOADS["s1"] = "l1"
+            n[0] = 0
+            step(noon + 80); step(noon + 81, video=False)
+            check("LK13 a stream that sends nothing new: still not found", cd.CAMERAS["l1"].get("upgrade_missing") is True)
+            step(noon + 82)
+            check("LK13 video arrives: the card is an ordinary one again, and that is saved",
+                  "upgrade_missing" not in cd.CAMERAS["l1"] and saves == [1], str(saves))
+            r = json.loads((await F.api_feed_all(make_mocked_request("GET", "/api/feed"))).body)
+            check("LK13 ... an open page is told", r["l1"]["missing"] is False)
+            F._SNAP["l1"] = {"frame_count": 9}
+            off(upgrade_missing=True)
+            F.feed_step({}, noon + 90); F.feed_step({}, noon + 91)
+            check("LK13 pictures from before the upgrade do not count", cd.CAMERAS["l1"].get("upgrade_missing") is True)
+            F._SNAP["l1"]["frame_count"] = 10
+            F.feed_step({}, noon + 92)
+            check("LK13 ... a new one does, for a camera go2rtc does not hold", "upgrade_missing" not in cd.CAMERAS["l1"])
+        finally:
+            cd.save_cameras, F.save_cameras = kept
+            F._SNAP.pop("l1", None)
+
+        # LK14 the lost-video alert of a camera that was off before AnyCam started
+        sent = []
+        old = F.CFG_FEED_ALERT, F._alert_send, F.ha_event, G._prewarm_sources
+        async def alert(cid, title, message): sent.append((title, message))
+        try:
+            F.CFG_FEED_ALERT, F._alert_send, F.ha_event = "2min", alert, lambda *a: None
+            F._ALERTS.clear(); F._ALERTS_LOADED["done"] = True
+            G._prewarm_sources = lambda cid, camera: {"s1": "rtsp://x"} if cid == "l1" else {}
+            async def run(first, last, video=False):
+                for i in range(first, last):
+                    if video: step(noon + i)
+                    else: F.feed_step({}, noon + i)
+                    await F.feed_alerts(noon + i)
+            async def started(silent, failing=True, **camera):
+                sent.clear(); off(0, silent, **camera)
+                L._HOSTS[ip]["since"] = noon - 20
+                G._PREWARM_FAILING.clear()
+                if failing: G._PREWARM_FAILING.add("s1")
+                await run(0, 119)
+                early = len(sent)
+                await run(119, 200)
+                return early, len(sent)
+            check("LK14 off before the start: one message, after the chosen time", await started(True) == (0, 1), str(sent))
+            check("LK14 ... that says so", "not answered since AnyCam started" in sent[0][1] and "lost its video" in sent[0][0], str(sent))
+            check("LK14 ... the bar names no stuck stream", F.feed_strip("l1", noon + 200)["text"] == "No video since 3:21 PM")
+            G._PREWARM_FAILING.clear(); G._PRELOADS["s1"] = "l1"
+            await run(200, 205, video=True)
+            check("LK14 ... and one when it is back", len(sent) == 2 and "is back" in sent[1][0], str(sent))
+            check("LK14 also on a card that says Not found after upgrade", await started(True, upgrade_missing=True) == (0, 1))
+            check("LK14 a camera that answers: none", await started(False) == (0, 0))
+            check("LK14 a camera AnyCam keeps no stream of: none, as before", await started(True, failing=False) == (0, 0))
+            F.CFG_FEED_ALERT = "off"
+            check("LK14 the alert is off: none", await started(True) == (0, 0))
+        finally:
+            F.CFG_FEED_ALERT, F._alert_send, F.ha_event, G._prewarm_sources = old
+            G._PREWARM_FAILING.clear()
         r = json.loads((await F.api_feed_all(make_mocked_request("GET", "/api/feed"))).body)
-        check("LK9 the page gets AnyCam's part of the connection and the strip", set(r["l1"]) == {"link", "strip"}, str(r["l1"]))
+        check("LK9 the page gets AnyCam's part of the connection and the strip", set(r["l1"]) == {"link", "strip", "missing"}, str(r["l1"]))
     finally:
         cd.CAMERAS.clear(); cd.CAMERAS.update(saved[0])
         G._PRELOADS.clear(); G._PRELOADS.update(saved[1])
@@ -10751,6 +10901,257 @@ async def test_no_sound():
         M._MOTION.clear()
 
 
+async def test_known():
+    """5.0.0-rc19: a camera AnyCam knows, found at a new address."""
+    print("\n[KN] 5.0.0-rc19 a known camera at a new address")
+    K, F = (sys.modules[n] for n in ("anycam_known", "anycam_feed"))
+    Z = sys.modules["anycam_zones"]
+    mac, new_mac = "AA:BB:CC:00:02:17", "AA:BB:CC:00:09:99"
+    old, new = "10.0.0.17", "10.0.0.34"
+    names = {"2": "Front yard", "4": "Back yard", "6": "Driveway"}
+    keep = (cd.MOTION_FILE, cd.SETTINGS_COPY_DIR, dict(cd.CAMERAS), dict(cd.REMOVED_CAMERAS), set(cd.BLACKLIST),
+            K.DATA_DIR, F.DATA_DIR, dict(F._ALERTS), F._ALERTS_LOADED["done"], dict(cd._SNAP))
+    zone, _errors = Z.validate({"zones": [{"name": "Gate", "points": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9]],
+                                           "level": 40, "closed": True}], "zones_only": True})
+    sent, hosts, stopped = [], [], []
+
+    async def ha_api(method, path, payload=None):
+        if path == "services":
+            return [{"domain": "notify", "services": {"mobile_app_phone": {}, "notify": {}}}]
+        sent.append((path, payload))
+
+    async def quiet(cid):
+        stopped.append(cid)
+
+    async def probe(ip, port, hostname, initial, prev, verdict, reason, loop, host_meta=None):
+        locked = ip in (old, new)           # the recorder asks for its password, other cameras do not
+        return camera(id=f"{ip}_{port}", ip=ip, port=port, name=hostname, protocol="RTSP", user_saved=False,
+                      mac_addr=(host_meta or {}).get("mac_addr", ""), manufacturer="Recorder",
+                      status="needs_credentials" if locked else "ready",
+                      stream_url="" if locked else f"rtsp://{ip}:{port}/s")
+    world = _Swap(
+        get_local_subnet=lambda: "10.0.0.0/26", get_default_gateway=lambda: "10.0.0.1",
+        discover_live_hosts=lambda subnet: {h[0] for h in hosts}, onvif_discover=lambda t: [],
+        ssdp_discover=lambda t: [], mdns_discover=lambda t: [], broad_nmap_scan=lambda ips: [],
+        focused_nmap_scan=lambda ips: [{"ip": ip, "hostname": ip, "mac_addr": m, "mac_vendor": "",
+                                        "open_ports": [{"port": 554, "service": "rtsp", "product": ""}]}
+                                       for ip, m in hosts],
+        _probe_host_port=probe, probe_http_identity=lambda *a, **k: {},
+        _rtsp_options_fingerprint=lambda *a, **k: {}, _ha_api=ha_api, _motion_stop_pipelines=quiet,
+        _stop_recording=quiet, _motion_ensure_pipelines=lambda cid: None, _motion_ensure_loop=lambda cid: None,
+        save_cameras=lambda: None, save_removed=lambda: None)
+
+    def channels(ip, named=False):
+        """The recorder's cards, as the password step makes them."""
+        cd.CAMERAS.pop(f"{ip}_554", None)
+        for ch in names:
+            cd.CAMERAS[f"{ip}_554_ch{ch}"] = camera(
+                id=f"{ip}_554_ch{ch}", ip=ip, port=554, channel=ch, mac_addr=mac, manufacturer="Recorder",
+                name=names[ch] if named else f"Recorder ch{ch}", status="ready", user_saved=True,
+                stream_url=f"rtsp://{ip}:554/ch{ch}")
+
+    def other(ip):
+        """A camera that stays, before or after the recorder's on the page."""
+        cd.CAMERAS[f"{ip}_554"] = camera(id=f"{ip}_554", ip=ip, port=554, status="ready", user_saved=True,
+                                         stream_url=f"rtsp://{ip}:554/s")
+
+    def page():
+        """The cards from top to bottom: the channel, or the last number of the address."""
+        return [c.get("channel") or c["ip"].split(".")[-1] for c in cd._cards_in_order(list(cd.CAMERAS.values()))]
+
+    def begin():
+        """The house before the move: ch2 and ch6 watched, ch6 with its alert off, ch4 only named."""
+        for d in (cd.CAMERAS, cd.REMOVED_CAMERAS, cd._MOTION, cd._MOTION_CFG, Z.ZONES, F._ALERTS, F._FEED, cd._SNAP):
+            d.clear()
+        for f in SCRATCH.glob("kn_*/*"):
+            f.unlink()
+        cd.BLACKLIST.clear(); sent.clear(); stopped.clear()
+        K._STATE.update(offers={}, answered={}, loaded=True)
+        rt = cd.load_runtime(); rt.pop("card_order", None); rt.pop("card_places", None); cd.save_runtime(rt)
+        cd._CARD_ORDER = None
+        other("10.0.0.50")
+        channels(old, named=True)
+        other("10.0.0.51")
+        for ch in ("2", "6"):
+            cd._motion_state(f"{old}_554_ch{ch}")["enabled"] = True
+        cd._MOTION_CFG[f"{old}_554_ch2"] = {"level": 80, "cooldown": 9}
+        Z.set_zones(f"{old}_554_ch2", zone)
+        F._ALERTS[f"{old}_554_ch6"] = "off"
+        cd._motion_save()
+
+    def gone_old():
+        for cid in [c for c in cd.CAMERAS if c.startswith(old)]:
+            cd.CAMERAS.pop(cid)
+
+    async def remove_all(order=("4", "2", "6")):
+        for cid in [f"{old}_554_ch{ch}" for ch in order]:
+            await cd.api_delete_camera(make_mocked_request("DELETE", f"/api/cameras/{cid}",
+                                                           match_info={"camera_id": cid}))
+
+    async def scan(*found):
+        hosts[:] = found
+        await cd.run_scan()
+        await asyncio.gather(*K._TASKS)
+
+    async def ask(**body):
+        async def read():
+            return body
+        req = make_mocked_request("POST" if body else "GET", "/api/known")
+        req.json = read
+        r = await K.api_known(req)
+        return r.status, json.loads(r.text)
+
+    def has(ip, ch):
+        cid = f"{ip}_554_ch{ch}"
+        return (cd.CAMERAS[cid]["name"], bool((cd._MOTION.get(cid) or {}).get("enabled")),
+                cd._MOTION_CFG.get(cid), bool(Z.ZONES.get(cid)), F.alert_choice(cid))
+    before = {"2": ("Front yard", True, {"level": 80, "cooldown": 9}, True, "global"),
+              "4": ("Back yard", False, None, False, "global"), "6": ("Driveway", True, None, False, "off")}
+    try:
+        for n in ("motion", "copies", "data"):
+            (SCRATCH / f"kn_{n}").mkdir(exist_ok=True)
+        cd.MOTION_FILE, cd.SETTINGS_COPY_DIR = SCRATCH / "kn_motion" / "motion.json", SCRATCH / "kn_copies"
+        K.DATA_DIR = F.DATA_DIR = SCRATCH / "kn_data"
+        F._ALERTS_LOADED["done"] = True
+        with world:
+            # the day it was made for: old cards removed, the recorder comes up elsewhere
+            begin()
+            await remove_all()
+            check("KN1 a removed card keeps its settings, and they are not in a card given back",
+                  cd.REMOVED_CAMERAS[f"{old}_554_ch6"]["kept"]["alert"] == "off"
+                  and "kept" not in (cd._scan_restore_removed(old, {}) or [{}])[0])
+            gone_old()
+            await scan((new, mac))
+            _s, d = await ask()
+            o = (d["offers"] or [{}])[0]
+            check("KN2 the scan finds it: one message, which asks for the password first",
+                  len(d["offers"]) == 1 and o["login"] and o["cameras"] == [] and o["was"] == old and o["ip"] == new
+                  and sorted(o["names"]) == ["Back yard", "Driveway", "Front yard"], str(d))
+            check("KN2 ... and one notification, to the phones only",
+                  [p for p, _b in sent] == ["services/notify/mobile_app_phone"]
+                  and sent[0][1]["title"] == "AnyCam: Front yard and 2 more found at a new address"
+                  and "password" in sent[0][1]["message"], str(sent))
+            await scan((new, mac))
+            check("KN2 ... a second scan asks and notifies no second time", len(sent) == 1 and len((await ask())[1]["offers"]) == 1)
+            channels(new)
+            _s, d = await ask()
+            o = d["offers"][0]
+            check("KN3 after the password: all its cameras in one message, nothing changed yet",
+                  not o["login"] and len(o["cameras"]) == 3 and o["watched"] and o["old_cards"] == 0
+                  and has(new, "2") == ("Recorder ch2", False, None, False, "global") and len(sent) == 1, str(d))
+            K._STATE.update(offers={}, answered={}, loaded=False)
+            check("KN3 ... and it is still asked after a restart", (await ask())[1] == d)
+            s, r = await ask(id=o["id"], action="restore", cameras=[f"{new}_554_ch6"])
+            check("KN4 Restore on one card: that camera only; the message goes on for the others",
+                  s == 200 and r["restored"] == [f"{new}_554_ch6"] and has(new, "6") == before["6"]
+                  and has(new, "2")[0] == "Recorder ch2" and len(r["offers"][0]["cameras"]) == 2, str(r))
+            check("KN4 ... and that card is back in its old place, the others wait at the end",
+                  page() == ["50", "6", "51", "2", "4"], str(page()))
+            s, r = await ask(id=o["id"], action="restore")
+            check("KN5 every card is back in its old place, whatever the order they were removed in",
+                  page() == ["50", "2", "4", "6", "51"], str(page()))
+            check("KN5 Restore settings: names, motion settings, zones, detection on or off and the alert choice",
+                  {ch: has(new, ch) for ch in names} == before and r["offers"] == [] and not r["problems"],
+                  str({ch: has(new, ch) for ch in names}))
+            saved = json.loads(cd.MOTION_FILE.read_text(encoding="utf-8"))
+            check("KN5 ... saved", f"{new}_554_ch2" in saved["armed"] and f"{new}_554_ch2" in saved["zones"]
+                  and json.loads((K.DATA_DIR / "feed_alerts.json").read_text())[f"{new}_554_ch6"] == "off")
+            await scan((new, mac))
+            check("KN5 ... and never asked again there", (await ask())[1]["offers"] == [] and len(sent) == 1)
+
+            # removed by 5.0.0-rc18 or before: the settings are only in the copies, the places in the saved order
+            begin()
+            dragged = [f"{old}:554#ch6", "10.0.0.50:554", f"{old}:554#ch2", "10.0.0.51:554", f"{old}:554#ch4"]
+            rt = cd.load_runtime(); rt["card_order"] = dragged; cd.save_runtime(rt)
+            cd._CARD_ORDER = None
+            await remove_all()
+            rt = cd.load_runtime(); rt.pop("card_places"); cd.save_runtime(rt)
+            for c in cd.REMOVED_CAMERAS.values():
+                c.pop("kept")
+            gone_old(); cd._MOTION.clear(); cd._MOTION_CFG.clear(); Z.ZONES.clear()
+            await scan((new, mac)); channels(new)
+            await ask(id=K.view()[0]["id"], action="restore")
+            check("KN6 cards removed by an older AnyCam: restored from the copies",
+                  {ch: has(new, ch) for ch in names} == before, str({ch: has(new, ch) for ch in names}))
+            check("KN6 ... and back where the user had dragged them", page() == ["6", "50", "2", "51", "4"], str(page()))
+
+            # the old cards are still there
+            begin()
+            F._FEED[f"{old}_554_ch4"] = {"down_since": None, "streams": {"m": {"bytes": 9, "last": time.time()}}}
+            await scan((new, mac)); channels(new)
+            check("KN7 an old card still gets video: it has not moved, no message", K.view() == [] and not sent)
+            F._FEED.clear()
+            for c in [c for c in cd.CAMERAS if c.startswith(new)]:
+                cd.CAMERAS.pop(c)
+            await scan((new, mac)); channels(new)
+            o = K.view()[0]
+            check("KN8 old cards without video: the message says they are replaced", o["old_cards"] == 3 and len(sent) == 1, str(o))
+            await ask(id=o["id"], action="restore")
+            check("KN8 ... and Restore settings leaves one card for each camera",
+                  page() == ["50", "2", "4", "6", "51"] and not any(c.startswith(old) for c in cd.CAMERAS)
+                  and {ch: has(new, ch) for ch in names} == before and not cd._MOTION[f"{old}_554_ch2"]["enabled"],
+                  str(sorted(cd.CAMERAS)))
+
+            begin()
+            await scan((new, mac)); channels(new)
+            s, r = await ask(id=K.view()[0]["id"], action="fresh")
+            check("KN9 Start fresh: nothing changes, the old cards stay, the message goes",
+                  s == 200 and r["offers"] == [] and page() == ["50", "2", "4", "6", "51", "2", "4", "6"] and has(old, "2") == before["2"]
+                  and has(new, "2") == ("Recorder ch2", False, None, False, "global"))
+            await scan((new, mac))
+            check("KN9 ... and a later scan does not ask again", K.view() == [] and len(sent) == 1)
+
+            # it moves again before the answer
+            begin()
+            await scan((new, mac)); channels(new)
+            await scan(("10.0.0.40", mac))
+            cd.CAMERAS["10.0.0.40_554"]["status"] = "needs_credentials"
+            channels("10.0.0.40")
+            o = K.view()[0]
+            await ask(id=o["id"], action="restore")
+            check("KN10 it moves again before the answer: the first settings count, one card each",
+                  o["was"] == old and len(sent) == 2 and page() == ["50", "2", "4", "6", "51"]
+                  and {ch: has("10.0.0.40", ch) for ch in names} == before, str(sorted(cd.CAMERAS)))
+
+            # single camera, no password; an unknown one beside it
+            begin()
+            cd.CAMERAS.clear()
+            one = camera(id="10.0.0.20_554", ip="10.0.0.20", port=554, name="Shed", mac_addr=new_mac,
+                         manufacturer="Recorder", status="ready", user_saved=True, stream_url="rtsp://10.0.0.20:554/s")
+            cd.CAMERAS[one["id"]] = one
+            await scan(("10.0.0.21", new_mac), ("10.0.0.22", "AA:BB:CC:00:07:77"))
+            check("KN11 a camera without a password: Restore at once; a camera AnyCam never saw: no message",
+                  [o["cameras"] for o in K.view()] == [["10.0.0.21_554"]]
+                  and sent[0][1]["title"] == "AnyCam: Shed found at a new address"
+                  and sent[0][1]["message"] == "Open AnyCam to restore the settings.", f"{K.view()} {sent}")
+            cd.CAMERAS.clear(); cd.REMOVED_CAMERAS.clear(); K._STATE.update(offers={}, answered={})
+            cd.CAMERAS["10.0.0.20_554"] = {**one, "name": "10.0.0.20"}
+            await scan(("10.0.0.21", new_mac))
+            K._STATE.update(offers={}, answered={})
+            cd.CAMERAS.clear(); cd.CAMERAS["10.0.0.20_554"] = dict(one)
+            sys.modules["anycam_scan"].LIVE_HOST_MACS["10.0.0.23"] = new_mac
+            await cd.deeper_scan_cards({"10.0.0.23": [{"port": 554, "service": "rtsp"}]})
+            check("KN14 a Deeper Scan asks too", [o["ip"] for o in K.view()] == ["10.0.0.23"], str(K.view()))
+            K._STATE.update(offers={}, answered={})
+            cd.CAMERAS.clear(); cd.CAMERAS["10.0.0.20_554"] = {**one, "name": "10.0.0.20"}
+            await scan(("10.0.0.21", new_mac))
+            check("KN12 nothing to give back (no settings, no name of its own): no message", K.view() == [])
+            s1, _r = await ask(id="x", action="restore")
+            s2, _r = await ask(id="x", action="other")
+            s3, _r = await ask(id="x", action="restore", cameras="all")
+            check("KN13 wrong or late answers are refused", (s1, s2, s3) == (404, 400, 400), str((s1, s2, s3)))
+    finally:
+        (cd.MOTION_FILE, cd.SETTINGS_COPY_DIR) = keep[:2]
+        K.DATA_DIR, F.DATA_DIR = keep[5:7]
+        for d, was in ((cd.CAMERAS, keep[2]), (cd.REMOVED_CAMERAS, keep[3]), (F._ALERTS, keep[7]), (cd._SNAP, keep[9])):
+            d.clear(); d.update(was)
+        cd.BLACKLIST.clear(); cd.BLACKLIST.update(keep[4])
+        F._ALERTS_LOADED["done"] = keep[8]
+        for d in (cd._MOTION, cd._MOTION_CFG, Z.ZONES, F._FEED):
+            d.clear()
+        K._STATE.update(offers={}, answered={}, loaded=False)
+
+
 async def main():
     test_pure()
     fake = FakeGo2rtc()
@@ -10833,6 +11234,7 @@ async def main():
     await test_rec_feed()
     await test_no_sound()
     await test_link()
+    await test_known()
     os.environ["FAKE_LIFETIME"] = "1.5"
     await test_supervisor()
 

@@ -32,6 +32,8 @@ since 5.0.0), `anycam_boxes.py` (the box file beside each recording, since
 `anycam_link.py` (measures the connection to each camera and answers the page that measures its
 own, since 5.0.0-rc16),
 `anycam_ptz.py` (cameras that turn, since 5.0.0-rc16),
+`anycam_known.py` (asks to restore the settings of a camera found at a new
+address, since 5.0.0-rc19),
 `anycam_host.py` (the link between them). A new file must be
 added to `anycam_modules.py` and to the Dockerfile's COPY lines; the release
 gate checks both. Package with `python package_release.py`.
